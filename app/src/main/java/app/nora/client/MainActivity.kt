@@ -44,7 +44,11 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
@@ -55,6 +59,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -121,21 +127,23 @@ private val NoraMuted: Color
     get() = if (NoraPreferences.darkTheme) Color(0xFFA8AFBA) else Color(0xFF717783)
 private val NoraLine: Color
     get() = if (NoraPreferences.darkTheme) Color(0xFF3A414C) else Color(0xFFE1E4E9)
+private data class NoraAccentOption(val key: String, val label: String, val color: Color)
+private val NoraAccentOptions = listOf(
+    NoraAccentOption("orange", "نارنجی", Color(0xFFCA5C22)),
+    NoraAccentOption("gold", "طلایی", Color(0xFFD9A51F)),
+    NoraAccentOption("blue", "آبی", Color(0xFF287DE0)),
+    NoraAccentOption("teal", "سبزآبی", Color(0xFF159F98)),
+    NoraAccentOption("emerald", "زمردی", Color(0xFF25A96A)),
+    NoraAccentOption("red", "قرمز", Color(0xFFE54B54)),
+    NoraAccentOption("purple", "بنفش", Color(0xFF9661D9)),
+    NoraAccentOption("pink", "صورتی", Color(0xFFE34B91)),
+    NoraAccentOption("indigo", "نیلی", Color(0xFF5C5DD6)),
+    NoraAccentOption("cyan", "فیروزه‌ای", Color(0xFF19AFC0))
+)
 private val NoraAccent: Color
-    get() = when (NoraPreferences.accent) {
-        "gold" -> Color(0xFFD9A51F)
-        "blue" -> Color(0xFF287DE0)
-        "teal" -> Color(0xFF159F98)
-        "emerald" -> Color(0xFF25A96A)
-        "red" -> Color(0xFFE54B54)
-        "purple" -> Color(0xFF9661D9)
-        "pink" -> Color(0xFFE34B91)
-        "indigo" -> Color(0xFF5C5DD6)
-        "cyan" -> Color(0xFF19AFC0)
-        else -> Color(0xFFCA5C22)
-    }
+    get() = NoraAccentOptions.firstOrNull { it.key == NoraPreferences.accent }?.color ?: NoraAccentOptions.first().color
 private val NoraAccentSoft: Color
-    get() = if (NoraPreferences.darkTheme) NoraAccent.copy(alpha = 0.18f) else Color(0xFFFFF4EF)
+    get() = NoraAccent.copy(alpha = if (NoraPreferences.darkTheme) 0.18f else 0.09f)
 private val NoraGreen = Color(0xFF27875B)
 private val NoraRed = Color(0xFFD74444)
 private val NoraFontFamily = FontFamily(
@@ -215,7 +223,21 @@ private val englishText = mapOf(
     "هنوز رویدادی ثبت نشده است." to "No connection events yet.", "پروفایل: " to "Profile: ", "پینگ TCP" to "TCP ping", "بدون پاسخ" to "Timed out",
     "تغییرات شبکه برای اتصال بعدی اعمال می‌شوند." to "Network changes apply to the next connection.", "ظاهر" to "Appearance", "نمای روشن یا تاریک را انتخاب کن." to "Choose a light or dark view.",
     "تم تاریک" to "Dark theme", "پوستهٔ روشن/تاریک نورا" to "Nora light or dark appearance", "زبان رابط" to "Language", "فارسی یا انگلیسی" to "Persian or English",
-    "رنگ تأکیدی" to "Accent color", "حالت فقط پراکسی" to "Proxy-only mode", "SOCKS5 محلی را باز می‌کند و مسیرهای سیستم را تغییر نمی‌دهد." to "Expose local SOCKS5 without changing system routes.",
+    "رنگ تأکیدی" to "Accent color", "برای دکمه‌ها، برجسته‌سازی و کنترل‌های فعال رنگ انتخاب کن." to "Choose a color for buttons, highlights and active controls.",
+    "نارنجی" to "Orange", "طلایی" to "Gold", "آبی" to "Blue", "سبزآبی" to "Teal", "زمردی" to "Emerald", "قرمز" to "Red", "بنفش" to "Purple", "صورتی" to "Pink", "نیلی" to "Indigo", "فیروزه‌ای" to "Cyan",
+    "روش اتصال و پراکسی محلی." to "Connection method and local proxy.", "MUX" to "MUX", "چند درخواست را روی یک اتصال پروکسی عبور بده." to "Send multiple proxy requests over one connection.",
+    "فعال‌کردن MUX" to "Enable MUX", "تعداد اتصال‌های هم‌زمان" to "Concurrent connections", "از ۱ تا ۶۴ · مقدار پیشنهادی ۸" to "1 to 64 · recommended value: 8",
+    "تعداد اتصال‌های هم‌زمان را برای اتصال بعدی تنظیم کن." to "Set the concurrent connection count for your next connection.",
+    "MUX روی gRPC، XHTTP و VLESS Vision اعمال نمی‌شود تا از چندلایه‌شدن اتصال جلوگیری شود." to "MUX is skipped for gRPC, XHTTP, and VLESS Vision to avoid double multiplexing.",
+    "قطعه‌سازی" to "Fragment", "تقسیم بسته‌های شروع اتصال TLS؛ برای بعضی شبکه‌ها کاربرد دارد." to "Fragment initial TLS traffic; useful on some networks.",
+    "فعال‌کردن Fragment" to "Enable Fragment", "TLS hello" to "TLS hello", "بسته‌های ۱ تا ۳" to "Packets 1 to 3",
+    "اندازهٔ قطعه‌ها (بایت)" to "Fragment length (bytes)", "فاصلهٔ قطعه‌ها (میلی‌ثانیه)" to "Fragment delay (ms)", "فرمت بازه، مثل 50-100" to "Range format, for example 50-100",
+    "این گزینه در شروع اتصال بعدی روی کانفیگ‌های پشتیبانی‌شده اعمال می‌شود." to "This applies to supported profiles when the next connection starts.",
+    "فرمت بازه، مثل 10-20" to "Range format, for example 10-20",
+    "Fragment فقط روی پروفایل TLSدار اعمال می‌شود؛ در Reality حالت TLS hello به 1-3 تبدیل می‌شود." to "Fragment applies only to TLS profiles; Reality changes TLS hello to 1-3.",
+    "مرتب‌سازی: پیش‌فرض" to "Sort: default", "مرتب‌سازی: نام" to "Sort: name", "مرتب‌سازی: کمترین پینگ" to "Sort: lowest ping",
+    "پینگ را از داخل پروفایل Xray اندازه می‌گیریم؛ نتیجه، زمان پاسخ HTTP از سرور است." to "Latency is measured through the Xray profile as an HTTP response time.",
+    "حالت فقط پراکسی" to "Proxy-only mode", "SOCKS5 محلی را باز می‌کند و مسیرهای سیستم را تغییر نمی‌دهد." to "Expose local SOCKS5 without changing system routes.",
     "نشانی پراکسی فقط روی همین دستگاه در دسترس است: 127.0.0.1" to "Local proxy address: 127.0.0.1", "درگاه SOCKS5" to "SOCKS5 port",
     "درگاه پیش‌فرض: 10808 · پس از تغییر، اتصال را دوباره برقرار کن." to "Default port: 10808 · reconnect after changing it.",
     "تونل‌سازی برنامه‌ها" to "Split tunneling", "انتخاب کن کدام برنامه‌ها از VPN استفاده کنند." to "Choose which apps use the VPN.",
@@ -824,12 +846,17 @@ private fun ConnectionCard(
                         modifier = Modifier.size(112.dp)
                             .border(2.dp, if (isConnected) NoraGreen else NoraAccent, CircleShape)
                             .clip(CircleShape)
-                            .background(if (isConnected) Color(0xFFDAF5E8) else NoraAccentSoft)
+                            .background(if (isConnected) NoraGreen else NoraAccentSoft)
                             .clickable(enabled = !isConnecting) { if (isConnected) onDisconnect() else onConnect() },
                         contentAlignment = Alignment.Center
                     ) {
                         if (isConnecting) CircularProgressIndicator(color = NoraAccent, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
-                        else Text("⏻", color = if (isConnected) NoraGreen else NoraAccent, fontSize = 47.sp)
+                        else Icon(
+                            imageVector = Icons.Filled.PowerSettingsNew,
+                            contentDescription = null,
+                            tint = if (isConnected) Color.White else NoraAccent,
+                            modifier = Modifier.size(46.dp)
+                        )
                     }
                 }
             }
@@ -898,7 +925,7 @@ private fun SelectedServerCard(
             Spacer(Modifier.width(6.dp))
             TextButton(onClick = onPing, enabled = profile != null && !isPinging, contentPadding = PaddingValues(5.dp)) {
                 if (isPinging) CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NoraAccent, strokeWidth = 2.dp)
-                else Text("∿", color = NoraAccent, fontSize = 18.sp)
+                else Icon(Icons.Filled.MonitorHeart, contentDescription = null, tint = NoraAccent, modifier = Modifier.size(20.dp))
             }
             Text("›", color = NoraMuted, fontSize = 23.sp)
         }
@@ -1214,11 +1241,14 @@ private fun ServersScreen(
     onScan: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    var sortByPing by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf("default") }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
     val filtered = profiles.filter { it.name.contains(query.trim(), ignoreCase = true) }
-    val visibleProfiles = if (sortByPing) {
-        filtered.sortedBy { ProfileProbeState.latencies[it.id] ?: Long.MAX_VALUE }
-    } else filtered
+    val visibleProfiles = when (sortMode) {
+        "ping" -> filtered.sortedWith(compareBy<ServerProfile> { ProfileProbeState.latencies[it.id] ?: Long.MAX_VALUE }.thenBy { it.name.lowercase(Locale.ROOT) })
+        "name" -> filtered.sortedBy { it.name.lowercase(Locale.ROOT) }
+        else -> filtered
+    }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -1255,12 +1285,44 @@ private fun ServersScreen(
                     if (ProfileProbeState.pendingIds.isNotEmpty()) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     else Text("پینگ همهٔ موقعیت‌ها", color = NoraInk, fontWeight = FontWeight.Medium, fontSize = 10.sp)
                 }
-                OutlinedButton(
-                    onClick = { sortByPing = !sortByPing },
-                    modifier = Modifier.weight(1f).height(46.dp),
-                    shape = RoundedCornerShape(15.dp),
-                    border = BorderStroke(1.dp, NoraLine)
-                ) { Text(if (sortByPing) "مرتب‌سازی: پینگ" else "مرتب‌سازی", color = NoraInk, fontSize = 10.sp) }
+                Box(Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { sortMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(15.dp),
+                        border = BorderStroke(1.dp, NoraLine),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Text(
+                            when (sortMode) {
+                                "ping" -> "مرتب‌سازی: کمترین پینگ"
+                                "name" -> "مرتب‌سازی: نام"
+                                else -> "مرتب‌سازی: پیش‌فرض"
+                            },
+                            color = NoraInk,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = NoraMuted, modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
+                        listOf(
+                            "default" to "مرتب‌سازی: پیش‌فرض",
+                            "name" to "مرتب‌سازی: نام",
+                            "ping" to "مرتب‌سازی: کمترین پینگ"
+                        ).forEach { (mode, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label, fontSize = 12.sp) },
+                                onClick = { sortMode = mode; sortMenuExpanded = false },
+                                trailingIcon = {
+                                    if (sortMode == mode) Icon(Icons.Filled.Check, contentDescription = null, tint = NoraAccent, modifier = Modifier.size(18.dp))
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
         item {
@@ -1348,7 +1410,7 @@ private fun ProfileRow(
             )
             TextButton(onClick = onPing, enabled = !isPinging, contentPadding = PaddingValues(4.dp)) {
                 if (isPinging) CircularProgressIndicator(Modifier.size(15.dp), color = NoraAccent, strokeWidth = 2.dp)
-                else Text("∿", color = NoraAccent, fontSize = 17.sp)
+                else Icon(Icons.Filled.MonitorHeart, contentDescription = null, tint = NoraAccent, modifier = Modifier.size(19.dp))
             }
             TextButton(onClick = onRemove, contentPadding = PaddingValues(3.dp)) { Text("×", color = NoraRed, fontSize = 17.sp) }
         }
@@ -1483,6 +1545,10 @@ private fun SettingsScreen(modifier: Modifier) {
     var appSearch by remember { mutableStateOf("") }
     var draftPackages by remember { mutableStateOf(NoraPreferences.splitPackages) }
     var portText by remember { mutableStateOf(NoraPreferences.socksPort.toString()) }
+    var muxConcurrencyText by remember { mutableStateOf(NoraPreferences.muxConcurrency.toString()) }
+    var fragmentLengthText by remember { mutableStateOf(NoraPreferences.fragmentLength) }
+    var fragmentDelayText by remember { mutableStateOf(NoraPreferences.fragmentDelay) }
+    var accentMenuExpanded by remember { mutableStateOf(false) }
     val installedApps = remember { loadLaunchableApps(context) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1516,22 +1582,69 @@ private fun SettingsScreen(modifier: Modifier) {
                         Text(if (NoraPreferences.language == "fa") "English" else "فارسی", color = NoraAccent)
                     }
                 }
-                Text("رنگ تأکیدی", color = NoraInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                val accents = listOf(
-                    "orange" to Color(0xFFCA5C22), "gold" to Color(0xFFD9A51F), "blue" to Color(0xFF287DE0),
-                    "teal" to Color(0xFF159F98), "emerald" to Color(0xFF25A96A), "red" to Color(0xFFE54B54),
-                    "purple" to Color(0xFF9661D9), "pink" to Color(0xFFE34B91), "indigo" to Color(0xFF5C5DD6), "cyan" to Color(0xFF19AFC0)
-                )
-                accents.chunked(5).forEach { row ->
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("رنگ تأکیدی", color = NoraAccent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("برای دکمه‌ها، برجسته‌سازی و کنترل‌های فعال رنگ انتخاب کن.", color = NoraMuted, fontSize = 10.sp)
+                }
+                Box {
+                    OutlinedButton(
+                        onClick = { accentMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, if (accentMenuExpanded) NoraAccent else NoraLine),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            NoraAccentOptions.firstOrNull { it.key == NoraPreferences.accent }?.label ?: "نارنجی",
+                            color = NoraInk,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Start
+                        )
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (accentMenuExpanded) NoraAccent else NoraMuted
+                        )
+                    }
+                    DropdownMenu(expanded = accentMenuExpanded, onDismissRequest = { accentMenuExpanded = false }) {
+                        NoraAccentOptions.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label, color = if (NoraPreferences.accent == option.key) NoraAccent else NoraInk) },
+                                onClick = {
+                                    NoraPreferences.setAccent(context, option.key)
+                                    accentMenuExpanded = false
+                                },
+                                leadingIcon = {
+                                    Box(Modifier.size(16.dp).clip(CircleShape).background(option.color))
+                                },
+                                trailingIcon = {
+                                    if (NoraPreferences.accent == option.key) Icon(Icons.Filled.Check, contentDescription = null, tint = NoraAccent, modifier = Modifier.size(18.dp))
+                                }
+                            )
+                        }
+                    }
+                }
+                NoraAccentOptions.chunked(5).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { (key, color) ->
-                            Box(
-                                modifier = Modifier.weight(1f).height(38.dp)
-                                    .border(if (NoraPreferences.accent == key) 2.dp else 1.dp, if (NoraPreferences.accent == key) color else NoraLine, RoundedCornerShape(10.dp))
-                                    .clip(RoundedCornerShape(10.dp)).background(color)
-                                    .clickable { NoraPreferences.setAccent(context, key) },
-                                contentAlignment = Alignment.Center
-                            ) { Text("●", color = Color.White, fontSize = 12.sp) }
+                        row.forEach { option ->
+                            Card(
+                                modifier = Modifier.weight(1f).height(70.dp).clickable { NoraPreferences.setAccent(context, option.key) },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    if (NoraPreferences.accent == option.key) 2.dp else 1.dp,
+                                    if (NoraPreferences.accent == option.key) option.color else NoraLine
+                                ),
+                                colors = CardDefaults.cardColors(containerColor = if (NoraPreferences.accent == option.key) NoraAccentSoft else NoraSurface)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize().padding(5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Box(Modifier.size(22.dp).clip(CircleShape).background(option.color))
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(option.label, color = NoraInk, fontSize = 8.sp, maxLines = 1)
+                                }
+                            }
                         }
                         repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
@@ -1560,6 +1673,82 @@ private fun SettingsScreen(modifier: Modifier) {
                         shape = RoundedCornerShape(12.dp)
                     )
                     Text("درگاه پیش‌فرض: 10808 · پس از تغییر، اتصال را دوباره برقرار کن.", color = NoraMuted, fontSize = 10.sp)
+                }
+            }
+        }
+        item {
+            SettingsGroup(title = "MUX", subtitle = "چند درخواست را روی یک اتصال پروکسی عبور بده.") {
+                PreferenceSwitchRow(
+                    title = "فعال‌کردن MUX",
+                    description = "تعداد اتصال‌های هم‌زمان را برای اتصال بعدی تنظیم کن.",
+                    checked = NoraPreferences.muxEnabled,
+                    onCheckedChange = { NoraPreferences.setMuxEnabled(context, it) }
+                )
+                if (NoraPreferences.muxEnabled) {
+                    OutlinedTextField(
+                        value = muxConcurrencyText,
+                        onValueChange = { value ->
+                            muxConcurrencyText = value.filter(Char::isDigit).take(2)
+                            muxConcurrencyText.toIntOrNull()?.takeIf { it in 1..64 }?.let { NoraPreferences.setMuxConcurrency(context, it) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("تعداد اتصال‌های هم‌زمان") },
+                        supportingText = { Text("از ۱ تا ۶۴ · مقدار پیشنهادی ۸") },
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Text("MUX روی gRPC، XHTTP و VLESS Vision اعمال نمی‌شود تا از چندلایه‌شدن اتصال جلوگیری شود.", color = NoraMuted, fontSize = 10.sp)
+                }
+            }
+        }
+        item {
+            SettingsGroup(title = "قطعه‌سازی", subtitle = "تقسیم بسته‌های شروع اتصال TLS؛ برای بعضی شبکه‌ها کاربرد دارد.") {
+                PreferenceSwitchRow(
+                    title = "فعال‌کردن Fragment",
+                    description = "این گزینه در شروع اتصال بعدی روی کانفیگ‌های پشتیبانی‌شده اعمال می‌شود.",
+                    checked = NoraPreferences.fragmentEnabled,
+                    onCheckedChange = { NoraPreferences.setFragmentEnabled(context, it) }
+                )
+                if (NoraPreferences.fragmentEnabled) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { NoraPreferences.setFragmentPackets(context, "tlshello") },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, if (NoraPreferences.fragmentPackets == "tlshello") NoraAccent else NoraLine)
+                        ) { Text("TLS hello", fontSize = 11.sp) }
+                        OutlinedButton(
+                            onClick = { NoraPreferences.setFragmentPackets(context, "1-3") },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, if (NoraPreferences.fragmentPackets == "1-3") NoraAccent else NoraLine)
+                        ) { Text("بسته‌های ۱ تا ۳", fontSize = 11.sp) }
+                    }
+                    OutlinedTextField(
+                        value = fragmentLengthText,
+                        onValueChange = { value ->
+                            fragmentLengthText = value.filter { it.isDigit() || it == '-' }.take(11)
+                            NoraPreferences.setFragmentLength(context, fragmentLengthText)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("اندازهٔ قطعه‌ها (بایت)") },
+                        placeholder = { Text("50-100") },
+                        supportingText = { Text("فرمت بازه، مثل 50-100") },
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    OutlinedTextField(
+                        value = fragmentDelayText,
+                        onValueChange = { value ->
+                            fragmentDelayText = value.filter { it.isDigit() || it == '-' }.take(9)
+                            NoraPreferences.setFragmentDelay(context, fragmentDelayText)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("فاصلهٔ قطعه‌ها (میلی‌ثانیه)") },
+                        placeholder = { Text("10-20") },
+                        supportingText = { Text("فرمت بازه، مثل 10-20") },
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Text("Fragment فقط روی پروفایل TLSدار اعمال می‌شود؛ در Reality حالت TLS hello به 1-3 تبدیل می‌شود.", color = NoraMuted, fontSize = 10.sp, lineHeight = 15.sp)
                 }
             }
         }

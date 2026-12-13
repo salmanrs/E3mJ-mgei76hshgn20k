@@ -147,6 +147,8 @@ class NoraVpnService : VpnService() {
 
     private fun createXrayConfig(outboundJson: String, tunFd: Int?, proxyOnly: Boolean, socksPort: Int): String {
         val outbound = JSONObject(outboundJson)
+        applyMuxPreference(outbound)
+        if (NoraPreferences.fragmentEnabled) applyFragmentPreference(outbound)
         val outboundTag = "nora-active"
         outbound.put("tag", outboundTag)
 
@@ -192,6 +194,83 @@ class NoraVpnService : VpnService() {
             config.put("env", JSONObject().put("xray.tun.fd", tunFd.toString()))
         }
         return config.toString()
+    }
+
+    private fun applyMuxPreference(outbound: JSONObject) {
+        if (!NoraPreferences.muxEnabled) return
+
+        val protocol = outbound.optString("protocol").lowercase()
+        val stream = outbound.optJSONObject("streamSettings")
+        val network = stream?.optString("network").orEmpty().lowercase()
+        val unsupportedNetworks = setOf("grpc", "xhttp", "hysteria", "masque", "wireguard")
+        val isVision = protocol == "vless" && runCatching {
+            val users = outbound.optJSONObject("settings")
+                ?.optJSONArray("vnext")?.optJSONObject(0)
+                ?.optJSONArray("users")
+            users?.optJSONObject(0)?.optString("flow").orEmpty().contains("vision", ignoreCase = true)
+        }.getOrDefault(false)
+        val supportedProtocol = protocol in setOf("vless", "vmess", "shadowsocks", "trojan", "http", "socks")
+
+        if (!supportedProtocol || network in unsupportedNetworks || isVision) {
+            outbound.remove("mux")
+            return
+        }
+
+        outbound.put(
+            "mux",
+            JSONObject()
+                .put("enabled", true)
+                .put("concurrency", NoraPreferences.muxConcurrency.coerceIn(1, 64))
+        )
+    }
+
+    private fun applyFragmentPreference(outbound: JSONObject) {
+        val stream = outbound.optJSONObject("streamSettings") ?: return
+        val security = stream.optString("security").lowercase()
+        val network = stream.optString("network").lowercase()
+        if (security !in setOf("tls", "reality") || network in setOf("hysteria", "masque")) return
+
+        val packets = if (security == "reality" && NoraPreferences.fragmentPackets == "tlshello") {
+            "1-3"
+        } else {
+            NoraPreferences.fragmentPackets
+        }
+        val length = validatedRange(NoraPreferences.fragmentLength, "50-100", 1, 65535)
+        val delay = validatedRange(NoraPreferences.fragmentDelay, "10-20", 0, 1000)
+        val settings = JSONObject()
+            .put("packets", packets)
+            .put("lengths", JSONArray().put(length))
+            .put("delays", JSONArray().put(delay))
+            .put("length", length)
+            .put("delay", delay)
+            .put("maxSplit", 10)
+        val fragment = JSONObject().put("type", "fragment").put("settings", settings)
+        val finalmask = stream.optJSONObject("finalmask") ?: JSONObject()
+        val tcpMasks = stream.optJSONObject("finalmask")?.optJSONArray("tcp") ?: JSONArray()
+        val replaced = JSONArray()
+        var didReplace = false
+        for (index in 0 until tcpMasks.length()) {
+            val mask = tcpMasks.optJSONObject(index)
+            if (!didReplace && mask?.optString("type") == "fragment") {
+                replaced.put(fragment)
+                didReplace = true
+            } else {
+                replaced.put(tcpMasks.get(index))
+            }
+        }
+        if (!didReplace) replaced.put(fragment)
+        finalmask.put("tcp", replaced)
+        stream.put("finalmask", finalmask)
+        outbound.put("streamSettings", stream)
+    }
+
+    private fun validatedRange(value: String, fallback: String, min: Int, max: Int): String {
+        val parts = value.trim().split('-')
+        if (parts.size !in 1..2) return fallback
+        if (parts.any { it.isBlank() }) return fallback
+        val first = parts[0].toIntOrNull() ?: return fallback
+        val last = parts.getOrNull(1)?.toIntOrNull() ?: first
+        return if (first in min..max && last in min..max && first <= last) value.trim() else fallback
     }
 
     private fun invoke(method: String, payload: JSONObject = JSONObject()): JSONObject {
