@@ -14,6 +14,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,12 +51,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -76,14 +79,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val NoraBackground = Color(0xFFF5F7F1)
-private val NoraSurface = Color(0xFFFFFFFF)
-private val NoraInk = Color(0xFF17251D)
-private val NoraMuted = Color(0xFF718077)
-private val NoraLine = Color(0xFFE2E9E1)
-private val NoraForest = Color(0xFF173B2A)
-private val NoraMint = Color(0xFFA5F1C4)
-private val NoraSoft = Color(0xFFE8F4EB)
+private val NoraBackground = Color(0xFF0D1117)
+private val NoraSurface = Color(0xFF151B23)
+private val NoraSurfaceRaised = Color(0xFF1D2530)
+private val NoraInk = Color(0xFFF3F5F7)
+private val NoraMuted = Color(0xFF9AA7B6)
+private val NoraLine = Color(0xFF303A47)
+private val NoraAccent = Color(0xFFFF7A1A)
+private val NoraAccentSoft = Color(0xFF35261E)
+private val NoraGreen = Color(0xFF59C58A)
+private val NoraRed = Color(0xFFFF756E)
 
 class MainActivity : ComponentActivity() {
     private lateinit var qrLauncher: ActivityResultLauncher<ScanOptions>
@@ -109,11 +114,11 @@ class MainActivity : ComponentActivity() {
             }
 
         setContent {
-            val colors = lightColorScheme(
-                primary = NoraForest,
+            val colors = darkColorScheme(
+                primary = NoraAccent,
                 onPrimary = Color.White,
-                secondary = Color(0xFF4D8863),
-                onSecondary = Color.White,
+                secondary = NoraGreen,
+                onSecondary = Color(0xFF0D1117),
                 background = NoraBackground,
                 onBackground = NoraInk,
                 surface = NoraSurface,
@@ -248,31 +253,49 @@ private fun NoraApp(
     var showImportDialog by remember { mutableStateOf(false) }
     var inputValue by remember { mutableStateOf("") }
     val selectedProfile = profiles.firstOrNull { it.id == selectedId }
+    val activityEvents = remember { mutableStateListOf<String>() }
+
+    LaunchedEffect(status, activeProfile, statusMessage) {
+        val stateText = when (status) {
+            VpnStatus.CONNECTED -> "اتصال برقرار شد"
+            VpnStatus.CONNECTING -> "درخواست اتصال شروع شد"
+            VpnStatus.ERROR -> "خطا در اتصال"
+            VpnStatus.DISCONNECTED -> "اتصال قطع شد"
+        }
+        val profileText = activeProfile?.let { " · " + it }.orEmpty()
+        val messageText = if (status == VpnStatus.ERROR && !statusMessage.isNullOrBlank()) {
+            " — " + statusMessage
+        } else ""
+        val event = stateText + profileText + messageText
+        if (activityEvents.firstOrNull() != event) {
+            activityEvents.add(0, event)
+            while (activityEvents.size > 40) activityEvents.removeAt(activityEvents.lastIndex)
+        }
+    }
 
     Scaffold(
         containerColor = NoraBackground,
         contentWindowInsets = WindowInsets.navigationBars,
         snackbarHost = { SnackbarHost(snackbarHost) },
         bottomBar = {
-            NavigationBar(containerColor = NoraSurface) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Text("⌂", fontSize = 21.sp) },
-                    label = { Text("خانه") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Text("⇄", fontSize = 19.sp) },
-                    label = { Text("سرورها") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Text("⋯", fontSize = 20.sp) },
-                    label = { Text("تنظیمات") }
-                )
+            val tabs = listOf(
+                "⌂" to "خانه",
+                "⌖" to "سرورها",
+                "◎" to "حساب",
+                "⚙" to "تنظیمات",
+                "◷" to "گزارش"
+            )
+            NavigationBar(containerColor = NoraSurface, contentColor = NoraInk) {
+                tabs.forEachIndexed { index, tab ->
+                    NavigationBarItem(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        icon = {
+                            Text(tab.first, fontSize = 19.sp, color = if (selectedTab == index) NoraAccent else NoraMuted)
+                        },
+                        label = { Text(tab.second, fontSize = 9.sp, maxLines = 1) }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -305,7 +328,18 @@ private fun NoraApp(
                 },
                 onScan = onScan
             )
-            else -> SettingsScreen(Modifier.padding(padding))
+            2 -> AccountScreen(
+                modifier = Modifier.padding(padding),
+                profiles = profiles,
+                selectedProfile = selectedProfile,
+                onOpenServers = { selectedTab = 1 }
+            )
+            3 -> SettingsScreen(Modifier.padding(padding))
+            else -> ActivityScreen(
+                modifier = Modifier.padding(padding),
+                events = activityEvents,
+                onClear = { activityEvents.clear() }
+            )
         }
     }
 
@@ -389,6 +423,12 @@ private fun HomeScreen(
     ) {
         item { BrandHeader() }
         item {
+            SectionHeading(
+                title = "کنترل اتصال",
+                subtitle = "وضعیت تونل Xray را از اینجا مدیریت کن."
+            )
+        }
+        item {
             ConnectionCard(
                 status = status,
                 profileName = activeProfile ?: selectedProfile?.name,
@@ -398,10 +438,7 @@ private fun HomeScreen(
             )
         }
         item {
-            SectionHeading(
-                title = "ورود سریع",
-                subtitle = "سرور را با لینک، اشتراک یا QR اضافه کن."
-            )
+            SelectedServerCard(profile = selectedProfile, onClick = onOpenServers)
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -409,7 +446,7 @@ private fun HomeScreen(
                     onClick = onOpenImport,
                     modifier = Modifier.weight(1f).height(54.dp),
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = NoraForest)
+                    colors = ButtonDefaults.buttonColors(containerColor = NoraAccent)
                 ) {
                     Text("افزودن لینک", fontWeight = FontWeight.Bold)
                 }
@@ -423,30 +460,7 @@ private fun HomeScreen(
                 }
             }
         }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("سرورهای من", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = NoraInk)
-                    Text(
-                        profiles.size.toString() + " پروفایل ذخیره‌شده",
-                        fontSize = 12.sp,
-                        color = NoraMuted
-                    )
-                }
-                TextButton(onClick = onOpenServers) { Text("همهٔ سرورها") }
-            }
-        }
-        if (profiles.isEmpty()) {
-            item { EmptyProfilesCard() }
-        } else {
-            items(profiles.take(3), key = { it.id }) { profile ->
-                CompactProfileCard(
-                    profile = profile,
-                    selected = profile.id == selectedProfile?.id,
-                    onClick = onOpenServers
-                )
-            }
-        }
+        item { ConnectionDetailsCard(status, profiles.size, selectedProfile) }
         item { PrivacyNote() }
     }
 }
@@ -458,10 +472,10 @@ private fun BrandHeader() {
             modifier = Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(NoraForest),
+                .background(NoraAccent),
             contentAlignment = Alignment.Center
         ) {
-            Text("ن", color = NoraMint, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+            Text("ن", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
         }
         Spacer(Modifier.width(12.dp))
         Column {
@@ -472,10 +486,10 @@ private fun BrandHeader() {
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(NoraSoft)
+                .background(NoraSurfaceRaised)
                 .padding(horizontal = 12.dp, vertical = 7.dp)
         ) {
-            Text("نسخهٔ اولیه", fontSize = 11.sp, color = NoraForest, fontWeight = FontWeight.Bold)
+            Text("نسخهٔ ۰٫۱", fontSize = 10.sp, color = NoraMuted, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -491,7 +505,7 @@ private fun ConnectionCard(
     val isConnected = status == VpnStatus.CONNECTED
     val isConnecting = status == VpnStatus.CONNECTING
     val title = when (status) {
-        VpnStatus.CONNECTED -> "متصل"
+        VpnStatus.CONNECTED -> "اتصال برقرار است"
         VpnStatus.CONNECTING -> "در حال اتصال"
         VpnStatus.ERROR -> "اتصال انجام نشد"
         VpnStatus.DISCONNECTED -> "آمادهٔ اتصال"
@@ -499,61 +513,107 @@ private fun ConnectionCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = NoraForest)
+        colors = CardDefaults.cardColors(containerColor = NoraSurface)
     ) {
-        Column(modifier = Modifier.padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("وضعیت اتصال", fontSize = 12.sp, color = Color(0xFFC9D8CE))
-                    Spacer(Modifier.height(5.dp))
-                    Text(title, fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text(
-                        profileName ?: "هنوز سروری انتخاب نشده",
-                        fontSize = 13.sp,
-                        color = Color(0xFFD8E5DC),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("وضعیت اتصال", fontSize = 12.sp, color = NoraMuted)
+            Spacer(Modifier.height(6.dp))
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = NoraInk)
+            Spacer(Modifier.height(16.dp))
+            Box(
+                modifier = Modifier
+                    .size(132.dp)
+                    .border(1.dp, (if (isConnected) NoraGreen else NoraAccent).copy(alpha = 0.65f), CircleShape)
+                    .padding(9.dp)
+                    .border(1.dp, NoraLine, CircleShape)
+                    .padding(9.dp)
+                    .clip(CircleShape)
+                    .background(if (isConnected) Color(0xFF1D3028) else NoraAccentSoft)
+                    .clickable(enabled = !isConnecting) {
+                        if (isConnected) onDisconnect() else onConnect()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
                 if (isConnecting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(26.dp),
-                        color = NoraMint,
-                        strokeWidth = 3.dp
-                    )
+                    CircularProgressIndicator(color = NoraAccent, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(if (isConnected) NoraMint else Color(0xFF91A69A))
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("⏻", color = if (isConnected) NoraGreen else NoraAccent, fontSize = 38.sp)
+                        Text(if (isConnected) "قطع اتصال" else "اتصال", color = NoraInk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                profileName ?: "یک سرور انتخاب کن",
+                fontSize = 12.sp,
+                color = NoraMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (!statusMessage.isNullOrBlank() && status == VpnStatus.ERROR) {
                 Spacer(Modifier.height(10.dp))
-                Text(statusMessage, fontSize = 12.sp, color = Color(0xFFFFD3C9))
-            }
-            Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = if (isConnected) onDisconnect else onConnect,
-                enabled = !isConnecting,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = NoraMint,
-                    contentColor = NoraForest,
-                    disabledContainerColor = Color(0xFF52725E),
-                    disabledContentColor = Color.White
-                )
-            ) {
-                Text(
-                    if (isConnected) "قطع اتصال" else if (isConnecting) "در حال اتصال…" else "اتصال",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(statusMessage, fontSize = 12.sp, color = NoraRed)
             }
         }
+    }
+}
+
+@Composable
+private fun SelectedServerCard(profile: ServerProfile?, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = NoraSurfaceRaised)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(NoraAccentSoft),
+                contentAlignment = Alignment.Center
+            ) { Text("⌖", color = NoraAccent, fontSize = 23.sp) }
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("موقعیت انتخاب‌شده", color = NoraMuted, fontSize = 11.sp)
+                Text(profile?.name ?: "انتخاب سرور", color = NoraInk, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (profile == null) "از کانفیگ‌های خودت انتخاب کن" else "پروفایل Xray واردشده", color = NoraMuted, fontSize = 10.sp)
+            }
+            Text("‹", color = NoraMuted, fontSize = 25.sp)
+        }
+    }
+}
+
+@Composable
+private fun ConnectionDetailsCard(status: VpnStatus, profileCount: Int, profile: ServerProfile?) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = NoraSurface)
+    ) {
+        Column(modifier = Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Text("جزئیات اتصال", color = NoraInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            DetailRow("وضعیت تونل", when (status) {
+                VpnStatus.CONNECTED -> "فعال"
+                VpnStatus.CONNECTING -> "در حال اتصال"
+                VpnStatus.ERROR -> "خطا"
+                VpnStatus.DISCONNECTED -> "قطع"
+            })
+            DetailRow("سرور", profile?.name ?: "انتخاب نشده")
+            DetailRow("پروفایل‌های ذخیره‌شده", profileCount.toString())
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = NoraMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(value, color = NoraInk, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -578,7 +638,7 @@ private fun EmptyProfilesCard() {
             modifier = Modifier.fillMaxWidth().padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("◇", fontSize = 30.sp, color = Color(0xFF4D8863))
+            Text("◇", fontSize = 30.sp, color = NoraAccent)
             Spacer(Modifier.height(8.dp))
             Text("هنوز سروری اضافه نکرده‌ای", fontWeight = FontWeight.Bold, color = NoraInk)
             Text(
@@ -598,8 +658,8 @@ private fun CompactProfileCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = if (selected) NoraSoft else NoraSurface),
-        border = BorderStroke(1.dp, if (selected) Color(0xFFB7D9C0) else NoraLine),
+        colors = CardDefaults.cardColors(containerColor = if (selected) NoraAccentSoft else NoraSurface),
+        border = BorderStroke(1.dp, if (selected) NoraAccent.copy(alpha = 0.6f) else NoraLine),
         shape = RoundedCornerShape(18.dp)
     ) {
         Row(
@@ -607,10 +667,10 @@ private fun CompactProfileCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Color.White),
+                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(NoraSurfaceRaised),
                 contentAlignment = Alignment.Center
             ) {
-                Text("⇄", color = NoraForest, fontSize = 19.sp)
+                Text("⌖", color = NoraAccent, fontSize = 19.sp)
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -618,7 +678,7 @@ private fun CompactProfileCard(
                 Text("پروفایل Xray", color = NoraMuted, fontSize = 11.sp)
             }
             if (selected) {
-                Text("انتخاب‌شده", color = NoraForest, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("انتخاب‌شده", color = NoraAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -653,12 +713,14 @@ private fun ServersScreen(
                 Button(
                     onClick = onOpenImport,
                     modifier = Modifier.weight(1f).height(50.dp),
-                    shape = RoundedCornerShape(15.dp)
+                    shape = RoundedCornerShape(15.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NoraAccent)
                 ) { Text("افزودن لینک", fontWeight = FontWeight.Bold) }
                 OutlinedButton(
                     onClick = onScan,
                     modifier = Modifier.weight(1f).height(50.dp),
-                    shape = RoundedCornerShape(15.dp)
+                    shape = RoundedCornerShape(15.dp),
+                    border = BorderStroke(1.dp, NoraLine)
                 ) { Text("اسکن QR", color = NoraInk, fontWeight = FontWeight.Bold) }
             }
         }
@@ -686,8 +748,8 @@ private fun ProfileRow(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = if (selected) NoraSoft else NoraSurface),
-        border = BorderStroke(1.dp, if (selected) Color(0xFFB7D9C0) else NoraLine),
+        colors = CardDefaults.cardColors(containerColor = if (selected) NoraAccentSoft else NoraSurface),
+        border = BorderStroke(1.dp, if (selected) NoraAccent.copy(alpha = 0.6f) else NoraLine),
         shape = RoundedCornerShape(20.dp)
     ) {
         Row(
@@ -699,7 +761,128 @@ private fun ProfileRow(
                 Text(if (selected) "سرور انتخاب‌شده" else "برای انتخاب لمس کن", color = NoraMuted, fontSize = 11.sp)
             }
             TextButton(onClick = onRemove) {
-                Text("حذف", color = Color(0xFF9B4339), fontSize = 12.sp)
+                Text("حذف", color = NoraRed, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountScreen(
+    modifier: Modifier,
+    profiles: List<ServerProfile>,
+    selectedProfile: ServerProfile?,
+    onOpenServers: () -> Unit
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item { BrandHeader() }
+        item {
+            Column {
+                Text("حساب من", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = NoraInk)
+                Text("وضعیت حساب و پروفایل‌های این دستگاه", fontSize = 12.sp, color = NoraMuted)
+            }
+        }
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = NoraSurface),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier.size(44.dp).clip(CircleShape).background(NoraAccentSoft),
+                            contentAlignment = Alignment.Center
+                        ) { Text("N", color = NoraAccent, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+                        Spacer(Modifier.width(11.dp))
+                        Column {
+                            Text("حساب سرویس نورا", color = NoraInk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("ورود حسابی تنظیم نشده", color = NoraMuted, fontSize = 11.sp)
+                        }
+                    }
+                    Text(
+                        "نمایش سهمیه و انتخاب لوکیشن‌های سرویس به API حساب نورا نیاز دارد. فعلاً می‌توانی کانفیگ‌های Xray خودت را وارد کنی.",
+                        color = NoraMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 19.sp
+                    )
+                }
+            }
+        }
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = NoraSurfaceRaised),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Column(modifier = Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    Text("پروفایل‌های این دستگاه", color = NoraInk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    DetailRow("تعداد ذخیره‌شده", profiles.size.toString())
+                    DetailRow("پروفایل انتخاب‌شده", selectedProfile?.name ?: "انتخاب نشده")
+                    Text("کانفیگ‌ها روی همین دستگاه نگهداری می‌شوند.", color = NoraMuted, fontSize = 11.sp)
+                }
+            }
+        }
+        item {
+            Button(
+                onClick = onOpenServers,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(15.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NoraAccent)
+            ) { Text("مدیریت سرورها", fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun ActivityScreen(modifier: Modifier, events: List<String>, onClear: () -> Unit) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
+        item { BrandHeader() }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("گزارش فعالیت", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = NoraInk)
+                    Text("رویدادهای وضعیت اتصال در این اجرا", fontSize = 12.sp, color = NoraMuted)
+                }
+                if (events.isNotEmpty()) {
+                    TextButton(onClick = onClear) { Text("پاک‌کردن", color = NoraMuted, fontSize = 11.sp) }
+                }
+            }
+        }
+        if (events.isEmpty()) {
+            item { SettingsCard("گزارشی نیست", "پس از تغییر وضعیت اتصال، رویدادها اینجا نمایش داده می‌شوند.") }
+        } else {
+            items(events) { event ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = NoraSurface),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.size(8.dp).clip(CircleShape).background(
+                                when {
+                                    event.startsWith("اتصال برقرار شد") -> NoraGreen
+                                    event.startsWith("خطا") -> NoraRed
+                                    else -> NoraAccent
+                                }
+                            )
+                        )
+                        Spacer(Modifier.width(11.dp))
+                        Text(event, color = NoraInk, fontSize = 12.sp, lineHeight = 18.sp)
+                    }
+                }
             }
         }
     }
@@ -724,6 +907,12 @@ private fun SettingsScreen(modifier: Modifier) {
         }
         item {
             SettingsCard(
+                title = "اتصال",
+                body = "تونل از سرویس VPN اندروید و هستهٔ Xray اجرا می‌شود. موقعیت و تأخیر فقط از دادهٔ کانفیگ قابل تشخیص است."
+            )
+        }
+        item {
+            SettingsCard(
                 title = "دربارهٔ نورا",
                 body = "نورا یک کلاینت است و سرور یا اشتراک اینترنتی ارائه نمی‌کند. برای اتصال، کانفیگ سرور خودت را وارد کن."
             )
@@ -731,7 +920,7 @@ private fun SettingsScreen(modifier: Modifier) {
         item {
             SettingsCard(
                 title = "نسخه",
-                body = "نورا 0.1.0 · رابط فارسی · هستهٔ Xray"
+                body = "نورا ۰٫۱ · رابط فارسی · هستهٔ Xray"
             )
         }
         item { PrivacyNote() }
@@ -760,15 +949,15 @@ private fun PrivacyNote() {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFFEBEFE9))
+            .background(NoraSurfaceRaised)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("●", color = Color(0xFF43825A), fontSize = 13.sp)
+        Text("●", color = NoraGreen, fontSize = 13.sp)
         Spacer(Modifier.width(9.dp))
         Text(
             "نورا سرور VPN ارائه نمی‌کند؛ اتصال با کانفیگی انجام می‌شود که خودت وارد می‌کنی.",
-            color = Color(0xFF516057),
+            color = NoraMuted,
             fontSize = 11.sp,
             lineHeight = 17.sp
         )
