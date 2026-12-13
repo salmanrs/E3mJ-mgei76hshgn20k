@@ -1,6 +1,6 @@
 package app.nora.client
 
-import libxray.LibXray
+import libXray.LibXray
 import org.json.JSONObject
 import java.net.URL
 import java.net.URLDecoder

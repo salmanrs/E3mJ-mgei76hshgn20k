@@ -9,8 +9,8 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import libxray.DialerController
-import libxray.LibXray
+import libXray.DialerController
+import libXray.LibXray
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -21,7 +21,7 @@ class NoraVpnService : VpnService() {
     private var stopping = false
 
     private val dialerController = object : DialerController {
-        override fun protectFd(fd: Int): Boolean = this@NoraVpnService.protect(fd)
+        override fun protectFd(fd: Long): Boolean = this@NoraVpnService.protect(fd.toInt())
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
