@@ -38,6 +38,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,9 +55,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -79,6 +91,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -92,6 +107,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 private val NoraBackground: Color
     get() = if (NoraPreferences.darkTheme) Color(0xFF101216) else Color(0xFFF4F6F8)
@@ -122,15 +138,21 @@ private val NoraAccentSoft: Color
     get() = if (NoraPreferences.darkTheme) NoraAccent.copy(alpha = 0.18f) else Color(0xFFFFF4EF)
 private val NoraGreen = Color(0xFF27875B)
 private val NoraRed = Color(0xFFD74444)
+private val NoraFontFamily = FontFamily(
+    Font(R.font.vazirmatn_regular, FontWeight.Normal),
+    Font(R.font.vazirmatn_medium, FontWeight.Medium),
+    Font(R.font.vazirmatn_bold, FontWeight.Bold)
+)
 
 private fun tr(text: String): String = if (NoraPreferences.language == "en") {
     when {
         text.startsWith("پروفایل: ") -> "Profile: " + text.removePrefix("پروفایل: ")
-        text.startsWith("پاسخ TCP: ") -> "TCP response: " + text.removePrefix("پاسخ TCP: ")
+        text.startsWith("پینگ واقعی: ") -> "Proxy delay: " + text.removePrefix("پینگ واقعی: ")
         text.startsWith("اتصال برقرار شد") -> text.replaceFirst("اتصال برقرار شد", "Connected")
         text.startsWith("درخواست اتصال شروع شد") -> text.replaceFirst("درخواست اتصال شروع شد", "Connection started")
         text.startsWith("اتصال قطع شد") -> text.replaceFirst("اتصال قطع شد", "Disconnected")
         text.startsWith("خطا در اتصال") -> text.replaceFirst("خطا در اتصال", "Connection error")
+        text.startsWith("سنجش واقعی انجام نشد: ") -> "Real latency test failed: " + text.removePrefix("سنجش واقعی انجام نشد: ")
         text.startsWith("انتخاب برنامه‌ها · ") -> "Choose apps · " + text.removePrefix("انتخاب برنامه‌ها · ")
         text.contains(" سرور اضافه شد.") -> text.replace(" سرور اضافه شد.", " locations added.")
         else -> englishText[text] ?: text
@@ -139,6 +161,13 @@ private fun tr(text: String): String = if (NoraPreferences.language == "en") {
 
 private val englishText = mapOf(
     "نورا" to "Nora", "نسخهٔ اولیه" to "Version 0.1", "نسخهٔ ۰٫۱" to "Version 0.1",
+    "دریافت‌شده" to "Downloaded", "ارسال‌شده" to "Uploaded", "زمان اتصال" to "Session time",
+    "مجموع منتقل‌شده" to "Total transferred", "این نشست" to "This session", "آخرین نشست" to "Last session",
+    "زمان همین اتصال" to "Current connection", "دریافت + ارسال" to "Download + upload",
+    "حجم و زمان اتصال" to "Connection usage", "برای پینگ واقعی، اتصال نورا را موقتاً قطع کن." to "Disconnect Nora temporarily to run a real latency test.",
+    "سنجش واقعی انجام نشد." to "Real latency test failed.",
+    "سنجش تأخیر Xray در دسترس نیست." to "Xray latency testing is unavailable.",
+    "اتصال خصوصی" to "PRIVATE CONNECTION",
     "خانه" to "Overview", "سرورها" to "Locations", "حساب" to "My account", "تنظیمات" to "Settings", "گزارش" to "Activity log",
     "کنترل اتصال" to "Overview", "وضعیت تونل Xray را از اینجا مدیریت کن." to "Manage your VPN connection, locations, and data at a glance.",
     "وضعیت اتصال" to "Connection status", "متصل" to "Connected", "در حال اتصال" to "Connecting",
@@ -165,7 +194,7 @@ private val englishText = mapOf(
     "پاک‌کردن" to "Clear", "گزارشی نیست" to "No activity yet", "پس از تغییر وضعیت اتصال، رویدادها اینجا نمایش داده می‌شوند." to "Connection events will appear here.",
     "حریم خصوصی" to "Privacy", "پروفایل‌ها به‌صورت رمزگذاری‌شده روی دستگاه ذخیره می‌شوند. حساب کاربری یا ابزار تحلیل آماری در این نسخه وجود ندارد." to "Profiles are encrypted on this device. This version has no account sign-in or analytics.",
     "اتصال" to "Connection", "تونل از سرویس VPN اندروید و هستهٔ Xray اجرا می‌شود. موقعیت و تأخیر فقط از دادهٔ کانفیگ قابل تشخیص است." to "The tunnel uses Android VPN and Xray. Location and latency depend on the imported profile.",
-    "دربارهٔ نورا" to "About Nora", "نورا یک کلاینت است و سرور یا اشتراک اینترنتی ارائه نمی‌کند. برای اتصال، کانفیگ سرور خودت را وارد کن." to "Nora is a client and does not provide VPN servers or subscriptions. Import your own profile to connect.",
+    "دربارهٔ Nora VPN" to "About Nora VPN", "Nora VPN یک کلاینت Xray است و سرور یا اشتراک اینترنتی ارائه نمی‌کند. برای اتصال، کانفیگ سرور خودت را وارد کن." to "Nora VPN is an Xray client and does not provide VPN servers or subscriptions. Import your own profile to connect.",
     "نسخه" to "Version", "نورا ۰٫۱ · رابط فارسی · هستهٔ Xray" to "Nora 0.1 · Xray client",
     "نورا سرور VPN ارائه نمی‌کند؛ اتصال با کانفیگی انجام می‌شود که خودت وارد می‌کنی." to "Nora does not provide VPN servers. Connect using your own Xray profile.",
     "سرورها" to "Locations", "پروفایل‌ها روی همین دستگاه نگهداری می‌شوند." to "Profiles are stored on this device.",
@@ -177,7 +206,7 @@ private val englishText = mapOf(
     "یک موقعیت انتخاب کن و بعد وصل شو." to "Choose a location and connect when ready.", "انتخاب موقعیت" to "Choose a location", "یک کانفیگ وارد کن" to "Import a profile",
     "موقعیت پیشنهادی" to "Recommended location", "موقعیت‌ها" to "Locations", "انتخاب یک موقعیت VPN برای اتصال." to "Choose a VPN location to connect.",
     "جستجوی کشور یا سرور" to "Search countries or locations", "پینگ همهٔ موقعیت‌ها" to "Ping all locations", "مرتب‌سازی: پینگ" to "Sort: ping",
-    "مرتب‌سازی" to "Sort locations", "بر اساس کمترین تأخیر TCP اندازه‌گیری‌شده" to "Based on measured TCP latency", "برای مقایسه، پینگ سرورها را بگیر" to "Ping locations to compare",
+    "مرتب‌سازی" to "Sort locations", "بر اساس کمترین تأخیر پروکسی اندازه‌گیری‌شده" to "Sorted by measured proxy delay", "برای مقایسه، پینگ سرورها را بگیر" to "Ping locations to compare",
     "پینگ همه" to "Ping all", "استفاده" to "Use", "بررسی" to "Check", "پروفایل واردشده" to "Imported profile",
     "مسیریابی هوشمند" to "SMART ROUTING", "وضعیت زنده" to "LIVE STATUS", "هنوز متصل نیست" to "Not connected",
     "تونل روی این دستگاه فعال است." to "The tunnel is active on this device.", "موقعیت را انتخاب کن و هر وقت آماده بودی وصل شو." to "Choose a location and connect when you are ready.",
@@ -198,7 +227,7 @@ private val englishText = mapOf(
     "نورا یک کلاینت Xray است و سرور یا اشتراک اینترنتی ارائه نمی‌کند. برای اتصال، کانفیگ خودت را وارد کن. · نسخهٔ ۰٫۱" to "Nora is an Xray client and does not provide VPN servers or subscriptions. Import your own profile. · Version 0.1",
     "نتیجه‌ای نیست" to "No results", "عبارت جستجو را تغییر بده." to "Try a different search.", "سرور انتخاب‌شده" to "Selected location", "موقعیت انتخاب‌شده" to "Selected location",
     "اتصال برقرار نشد" to "Connection failed", "قطع‌شده" to "Disconnected", "مرکز اتصال امن" to "SECURE CONNECTION CENTER",
-    "موقعیت انتخاب‌شده" to "Selected location", "پینگ همهٔ موقعیت‌ها" to "Ping all locations", "پاسخ TCP" to "TCP response",
+    "موقعیت انتخاب‌شده" to "Selected location", "پینگ همهٔ موقعیت‌ها" to "Ping all locations", "پینگ واقعی" to "Real proxy delay",
     "پروفایل واردشده" to "Imported profile", "پینگ همهٔ سرورها" to "Ping all servers", "در حال راه‌اندازی پراکسی محلی" to "Starting local proxy",
     "اتصال برقرار شد" to "Connected", "درخواست اتصال شروع شد" to "Connection started", "اتصال قطع شد" to "Disconnected",
     "اجازهٔ اتصال VPN داده نشد." to "VPN permission was not granted.", "برای اتصال، اجازهٔ VPN لازم است." to "VPN permission is required to connect.",
@@ -234,7 +263,7 @@ private fun Text(
         textAlign = textAlign,
         maxLines = maxLines,
         overflow = overflow,
-        style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.SansSerif)
+        style = MaterialTheme.typography.bodyLarge.copy(fontFamily = NoraFontFamily)
     )
 }
 
@@ -247,6 +276,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NoraPreferences.load(this)
+        NoraState.restoreSessionStats(this)
 
         qrLauncher = registerForActivityResult(ScanContract()) { result ->
             result.contents?.takeIf { it.isNotBlank() }?.let { scannedLinkHandler?.invoke(it) }
@@ -309,6 +339,7 @@ class MainActivity : ComponentActivity() {
                     val status by NoraState.status.collectAsState()
                     val activeProfile by NoraState.activeProfile.collectAsState()
                     val statusMessage by NoraState.message.collectAsState()
+                    val sessionStats by NoraState.sessionStats.collectAsState()
                     val snackbarHost = remember { SnackbarHostState() }
                     val scope = rememberCoroutineScope()
 
@@ -340,6 +371,7 @@ class MainActivity : ComponentActivity() {
                         status = status,
                         activeProfile = activeProfile,
                         statusMessage = statusMessage,
+                        sessionStats = sessionStats,
                         snackbarHost = snackbarHost,
                         onSelectProfile = { profile ->
                             selectedId = profile.id
@@ -415,6 +447,7 @@ private fun NoraApp(
     status: VpnStatus,
     activeProfile: String?,
     statusMessage: String?,
+    sessionStats: ConnectionSessionStats,
     snackbarHost: SnackbarHostState,
     onSelectProfile: (ServerProfile) -> Unit,
     onRemoveProfile: (ServerProfile) -> Unit,
@@ -435,17 +468,29 @@ private fun NoraApp(
         val targets = profiles.toList()
         ProfileProbeState.pendingIds = ProfileProbeState.pendingIds + targets.map { it.id }
         scope.launch {
-            val measured = ProfileProbe.measureAll(context, targets)
-            ProfileProbeState.latencies = ProfileProbeState.latencies + measured
-            ProfileProbeState.pendingIds = ProfileProbeState.pendingIds - targets.map { it.id }.toSet()
+            try {
+                val measured = ProfileProbe.measureAll(targets)
+                ProfileProbeState.latencies = ProfileProbeState.latencies + measured.latencies
+                measured.message?.let { snackbarHost.showSnackbar(it) }
+            } catch (_: Exception) {
+                snackbarHost.showSnackbar("سنجش واقعی انجام نشد.")
+            } finally {
+                ProfileProbeState.pendingIds = ProfileProbeState.pendingIds - targets.map { it.id }.toSet()
+            }
         }
     }
     val pingOneLocation: (ServerProfile) -> Unit = { profile ->
         ProfileProbeState.pendingIds = ProfileProbeState.pendingIds + profile.id
         scope.launch {
-            val measured = ProfileProbe.tcpLatencyMs(context, profile)
-            ProfileProbeState.latencies = ProfileProbeState.latencies + (profile.id to measured)
-            ProfileProbeState.pendingIds = ProfileProbeState.pendingIds - profile.id
+            try {
+                val measured = ProfileProbe.measureAll(listOf(profile))
+                ProfileProbeState.latencies = ProfileProbeState.latencies + measured.latencies
+                measured.message?.let { snackbarHost.showSnackbar(it) }
+            } catch (_: Exception) {
+                snackbarHost.showSnackbar("سنجش واقعی انجام نشد.")
+            } finally {
+                ProfileProbeState.pendingIds = ProfileProbeState.pendingIds - profile.id
+            }
         }
     }
 
@@ -473,21 +518,30 @@ private fun NoraApp(
         snackbarHost = { SnackbarHost(snackbarHost) },
         bottomBar = {
             val tabs = listOf(
-                "⌂" to "خانه",
-                "⌖" to "سرورها",
-                "◎" to "حساب",
-                "⚙" to "تنظیمات",
-                "◷" to "گزارش"
+                Icons.Filled.Home to "خانه",
+                Icons.Filled.Public to "سرورها",
+                Icons.Filled.Person to "حساب",
+                Icons.Filled.Settings to "تنظیمات",
+                Icons.Filled.History to "گزارش"
             )
-            NavigationBar(containerColor = NoraSurface, contentColor = NoraInk) {
+            NavigationBar(
+                modifier = Modifier.height(72.dp),
+                containerColor = NoraSurface,
+                contentColor = NoraInk
+            ) {
                 tabs.forEachIndexed { index, tab ->
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        icon = {
-                            Text(tab.first, fontSize = 19.sp, color = if (selectedTab == index) NoraAccent else NoraMuted)
-                        },
-                        label = { Text(tab.second, fontSize = 9.sp, maxLines = 1) }
+                        icon = { Icon(tab.first, contentDescription = null, modifier = Modifier.size(21.dp)) },
+                        label = { Text(tab.second, fontSize = 10.sp, maxLines = 1, fontWeight = if (selectedTab == index) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = NoraAccent,
+                            selectedTextColor = NoraAccent,
+                            indicatorColor = NoraAccentSoft,
+                            unselectedIconColor = NoraMuted,
+                            unselectedTextColor = NoraMuted
+                        )
                     )
                 }
             }
@@ -501,6 +555,7 @@ private fun NoraApp(
                 status = status,
                 activeProfile = activeProfile,
                 statusMessage = statusMessage,
+                sessionStats = sessionStats,
                 activityEvents = activityEvents,
                 onConnect = onConnect,
                 onDisconnect = onDisconnect,
@@ -611,6 +666,7 @@ private fun HomeScreen(
     status: VpnStatus,
     activeProfile: String?,
     statusMessage: String?,
+    sessionStats: ConnectionSessionStats,
     activityEvents: List<String>,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
@@ -674,6 +730,7 @@ private fun HomeScreen(
         item { ConnectionDetailsCard(status, profiles.size, displayedProfile) }
         item { RecommendedLocationCard(profiles, onSelectProfile, onPingAll) }
         item { PrivacyNote() }
+        item { ConnectionUsageCard(sessionStats) }
         item { ActivityDiagnosticsCard(activityEvents, onOpenActivity) }
     }
 }
@@ -682,19 +739,15 @@ private fun HomeScreen(
 private fun BrandHeader() {
     val context = LocalContext.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(NoraAccent),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("ن", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-        }
+        androidx.compose.foundation.Image(
+            painter = painterResource(R.drawable.ic_nora),
+            contentDescription = null,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(16.dp))
+        )
         Spacer(Modifier.width(12.dp))
         Column {
-            Text("نورا", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = NoraInk)
-            Text("P R I V A T E   N E T W O R K", fontSize = 9.sp, color = NoraMuted, letterSpacing = 1.2.sp)
+            Text("Nora VPN", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = NoraInk)
+            Text("اتصال خصوصی", fontSize = 9.sp, color = NoraMuted, letterSpacing = 0.6.sp)
         }
         Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -930,7 +983,7 @@ private fun RecommendedLocationCard(
                         color = NoraMuted,
                         fontSize = 11.sp
                     )
-                    if (fastest != null) Text("پاسخ TCP: ${fastest.second} ms", color = NoraMuted, fontSize = 10.sp)
+                    if (fastest != null) Text("پینگ واقعی: ${fastest.second} ms", color = NoraMuted, fontSize = 10.sp)
                 }
                 OutlinedButton(
                     onClick = { if (fastest == null) onPingAll() else onSelect(fastest.first) },
@@ -943,6 +996,113 @@ private fun RecommendedLocationCard(
             }
         }
     }
+}
+
+@Composable
+private fun ConnectionUsageCard(stats: ConnectionSessionStats) {
+    val downloaded = formatBytes(stats.downloadedBytes)
+    val uploaded = formatBytes(stats.uploadedBytes)
+    val total = if (stats.downloadedBytes != null && stats.uploadedBytes != null) {
+        formatBytes(stats.downloadedBytes + stats.uploadedBytes)
+    } else "—"
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, NoraLine),
+        colors = CardDefaults.cardColors(containerColor = NoraSurface)
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                "حجم و زمان اتصال",
+                color = NoraInk,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 17.dp, top = 17.dp, end = 17.dp)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                UsageStatCell(
+                    title = "دریافت‌شده",
+                    value = downloaded,
+                    caption = "این نشست",
+                    icon = Icons.Filled.ArrowDownward,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(Modifier.width(1.dp).height(126.dp).background(NoraLine))
+                UsageStatCell(
+                    title = "ارسال‌شده",
+                    value = uploaded,
+                    caption = "این نشست",
+                    icon = Icons.Filled.ArrowUpward,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(NoraLine))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                UsageStatCell(
+                    title = "زمان اتصال",
+                    value = formatDuration(stats.elapsedMillis),
+                    caption = if (stats.active) "زمان همین اتصال" else "آخرین نشست",
+                    icon = Icons.Filled.AccessTime,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(Modifier.width(1.dp).height(126.dp).background(NoraLine))
+                UsageStatCell(
+                    title = "مجموع منتقل‌شده",
+                    value = total,
+                    caption = "دریافت + ارسال",
+                    icon = Icons.Filled.SwapVert,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsageStatCell(
+    title: String,
+    value: String,
+    caption: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 13.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(NoraAccentSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = NoraAccent, modifier = Modifier.size(20.dp))
+        }
+        Text(title, color = NoraMuted, fontSize = 9.sp, letterSpacing = 0.3.sp, maxLines = 1)
+        Text(value, color = NoraInk, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(caption, color = NoraMuted, fontSize = 9.sp, maxLines = 1)
+    }
+}
+
+private fun formatDuration(elapsedMillis: Long): String {
+    val totalSeconds = (elapsedMillis / 1_000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+}
+
+private fun formatBytes(bytes: Long?): String {
+    if (bytes == null || bytes < 0L) return "—"
+    if (bytes < 1_024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unitIndex = -1
+    while (value >= 1_024.0 && unitIndex < units.lastIndex) {
+        value /= 1_024.0
+        unitIndex++
+    }
+    val pattern = if (value >= 10.0) "%.0f %s" else "%.1f %s"
+    return String.format(Locale.US, pattern, value, units[unitIndex])
 }
 
 @Composable
@@ -1110,7 +1270,7 @@ private fun ServersScreen(
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("موقعیت پیشنهادی", color = NoraInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("بر اساس کمترین تأخیر TCP اندازه‌گیری‌شده", color = NoraMuted, fontSize = 10.sp)
+                        Text("بر اساس کمترین تأخیر پروکسی اندازه‌گیری‌شده", color = NoraMuted, fontSize = 10.sp)
                     }
                     TextButton(onClick = onPingAll, enabled = profiles.isNotEmpty()) { Text("بررسی", color = NoraAccent, fontSize = 10.sp) }
                 }
@@ -1448,7 +1608,7 @@ private fun SettingsScreen(modifier: Modifier) {
             SettingsCard(title = "حریم خصوصی", body = "پروفایل‌ها به‌صورت رمزگذاری‌شده روی دستگاه ذخیره می‌شوند. نام برنامه‌ها فقط برای تنظیم split tunneling خوانده می‌شود.")
         }
         item {
-            SettingsCard(title = "دربارهٔ نورا", body = "نورا یک کلاینت Xray است و سرور یا اشتراک اینترنتی ارائه نمی‌کند. برای اتصال، کانفیگ خودت را وارد کن. · نسخهٔ ۰٫۱")
+            SettingsCard(title = "دربارهٔ Nora VPN", body = "Nora VPN یک کلاینت Xray است و سرور یا اشتراک اینترنتی ارائه نمی‌کند. برای اتصال، کانفیگ سرور خودت را وارد کن.")
         }
         item { PrivacyNote() }
     }

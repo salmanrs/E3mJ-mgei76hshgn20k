@@ -1,61 +1,116 @@
 package app.nora.client
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import libXray.LibXray
+import org.json.JSONArray
 import org.json.JSONObject
-import java.net.InetSocketAddress
-import java.net.InetAddress
-import java.net.Socket
+
+data class ProfileProbeOutcome(
+    val latencies: Map<String, Long?>,
+    val message: String? = null
+)
 
 object ProfileProbe {
-    fun endpoint(profile: ServerProfile): Pair<String, Int>? {
-        return runCatching {
+    private const val BATCH_SIZE = 5
+    private const val TIMEOUT_SECONDS = 7
+    private const val PRIMARY_URL = "https://www.gstatic.com/generate_204"
+    private const val FALLBACK_URL = "https://www.google.com/generate_204"
+
+    suspend fun measureAll(profiles: List<ServerProfile>): ProfileProbeOutcome = withContext(Dispatchers.IO) {
+        if (profiles.isEmpty()) return@withContext ProfileProbeOutcome(emptyMap())
+
+        val state = runCatching {
+            invoke("getXrayState")
+        }.getOrNull()
+        if (state == null || !state.optBoolean("success")) {
+            return@withContext ProfileProbeOutcome(
+                emptyMap(),
+                "سنجش تأخیر Xray در دسترس نیست."
+            )
+        }
+        if (state.optJSONObject("data")?.optBoolean("running") == true) {
+            return@withContext ProfileProbeOutcome(
+                profiles.associate { it.id to null },
+                "برای پینگ واقعی، اتصال نورا را موقتاً قطع کن."
+            )
+        }
+
+        val results = linkedMapOf<String, Long?>()
+        for (batch in profiles.chunked(BATCH_SIZE)) {
+            val primary = runBatch(batch, PRIMARY_URL)
+            if (primary.message != null) {
+                return@withContext ProfileProbeOutcome(results + primary.latencies, primary.message)
+            }
+            results.putAll(primary.latencies)
+
+            val failedProfiles = batch.filter { primary.latencies[it.id] == null }
+            if (failedProfiles.isNotEmpty()) {
+                val fallback = runBatch(failedProfiles, FALLBACK_URL)
+                if (fallback.message != null) {
+                    return@withContext ProfileProbeOutcome(results + fallback.latencies, fallback.message)
+                }
+                results.putAll(fallback.latencies)
+            }
+        }
+        ProfileProbeOutcome(results)
+    }
+
+    private fun runBatch(profiles: List<ServerProfile>, url: String): ProfileProbeOutcome {
+        val configs = JSONArray()
+        profiles.forEachIndexed { index, profile ->
             val outbound = JSONObject(profile.outboundJson)
-            val settings = outbound.optJSONObject("settings") ?: return@runCatching null
-            val server = settings.optJSONArray("vnext")?.optJSONObject(0)
-                ?: settings.optJSONArray("servers")?.optJSONObject(0)
-                ?: settings.optJSONArray("peers")?.optJSONObject(0)
-                ?: return@runCatching null
-            val address = server.optString("address").trim()
-            val port = server.optInt("port", -1)
-            if (address.isBlank() || port !in 1..65535) null else address to port
-        }.getOrNull()
-    }
+            val tag = outbound.optString("tag").ifBlank { "nora-profile-$index" }
+            outbound.put("tag", tag)
+            val profileConfig = JSONObject()
+                .put("outbounds", JSONArray().put(outbound))
+            configs.put(
+                JSONObject()
+                    .put("xrayJson", profileConfig.toString())
+                    .put("outboundTag", tag)
+            )
+        }
 
-    suspend fun tcpLatencyMs(context: Context, profile: ServerProfile, timeoutMs: Int = 2500): Long? = withContext(Dispatchers.IO) {
-        val target = endpoint(profile) ?: return@withContext null
-        runCatching {
-            val connectivity = context.getSystemService(ConnectivityManager::class.java)
-            val physicalNetwork = connectivity.allNetworks.firstOrNull { network ->
-                val caps = connectivity.getNetworkCapabilities(network)
-                caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-            }
-            val address = physicalNetwork?.getByName(target.first) ?: InetAddress.getByName(target.first)
-            val startedAt = System.nanoTime()
-            Socket().use { socket ->
-                NoraState.protectSocket?.invoke(socket)
-                socket.connect(InetSocketAddress(address, target.second), timeoutMs)
-            }
-            (System.nanoTime() - startedAt) / 1_000_000L
-        }.getOrNull()
-    }
+        val response = invoke(
+            method = "pingBatch",
+            payload = JSONObject()
+                .put("configs", configs)
+                .put("timeout", TIMEOUT_SECONDS)
+                .put("url", url)
+        )
+        if (!response.optBoolean("success")) {
+            val error = response.optString("error").takeIf { it.isNotBlank() }
+            return ProfileProbeOutcome(
+                profiles.associate { it.id to null },
+                error?.let { "سنجش واقعی انجام نشد: $it" } ?: "سنجش واقعی انجام نشد."
+            )
+        }
 
-    suspend fun measureAll(context: Context, profiles: List<ServerProfile>): Map<String, Long?> = coroutineScope {
-        profiles.chunked(8).flatMap { batch ->
-            batch.map { profile ->
-                async { profile.id to tcpLatencyMs(context, profile) }
-            }.awaitAll()
+        val measured = response.optJSONObject("data")?.optJSONArray("results")
+            ?: return ProfileProbeOutcome(
+                profiles.associate { it.id to null },
+                "پاسخ سنجش تأخیر از Xray قابل خواندن نبود."
+            )
+
+        val latencies = profiles.mapIndexed { index, profile ->
+            val item = measured.optJSONObject(index)
+            val latency = if (item != null && item.optBoolean("success")) {
+                item.optLong("delay", -1L).takeIf { it >= 0L }
+            } else null
+            profile.id to latency
         }.toMap()
+        return ProfileProbeOutcome(latencies)
+    }
+
+    private fun invoke(method: String, payload: JSONObject = JSONObject()): JSONObject {
+        val request = JSONObject()
+            .put("apiVersion", 3)
+            .put("method", method)
+            .put("payload", payload)
+        return JSONObject(LibXray.invoke(request.toString()))
     }
 }
 

@@ -6,9 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import libXray.DialerController
 import libXray.LibXray
 import org.json.JSONArray
@@ -17,8 +21,20 @@ import java.util.concurrent.Executors
 
 class NoraVpnService : VpnService() {
     private val executor = Executors.newSingleThreadExecutor()
+    private val statsHandler = Handler(Looper.getMainLooper())
     private var tunnel: ParcelFileDescriptor? = null
     private var stopping = false
+    private var sessionStartedAt = 0L
+    private var rxBaseline: Long? = null
+    private var txBaseline: Long? = null
+
+    private val sessionStatsSampler = object : Runnable {
+        override fun run() {
+            if (sessionStartedAt == 0L) return
+            sampleSessionStats()
+            statsHandler.postDelayed(this, 1_000L)
+        }
+    }
 
     private val dialerController = object : DialerController {
         override fun protectFd(fd: Long): Boolean = this@NoraVpnService.protect(fd.toInt())
@@ -104,11 +120,13 @@ class NoraVpnService : VpnService() {
                         throw IllegalStateException(result.optString("error", "هستهٔ Xray اجرا نشد."))
                     }
                     NoraState.update(VpnStatus.CONNECTED, profileName)
+                    startSessionStats()
                     updateNotification(
                         if (proxyOnly) serviceText("SOCKS5 در 127.0.0.1:", "SOCKS5 on 127.0.0.1:") + socksPort
                         else serviceText("متصل به ", "Connected to ") + profileName
                     )
                 } catch (error: Exception) {
+                    finishSessionStats()
                     NoraState.update(
                         VpnStatus.ERROR,
                         message = error.message?.take(180) ?: "اتصال برقرار نشد."
@@ -119,6 +137,7 @@ class NoraVpnService : VpnService() {
                 }
             }
         } catch (error: Exception) {
+            finishSessionStats()
             NoraState.update(VpnStatus.ERROR, message = error.message ?: "اتصال برقرار نشد.")
             closeTunnel()
             stopForegroundCompat()
@@ -186,6 +205,7 @@ class NoraVpnService : VpnService() {
     private fun stopConnection() {
         if (stopping) return
         stopping = true
+        finishSessionStats()
         NoraState.update(VpnStatus.DISCONNECTED)
         executor.execute {
             runCatching { invoke("stopXray") }
@@ -274,12 +294,59 @@ class NoraVpnService : VpnService() {
         tunnel = null
     }
 
+    private fun startSessionStats() {
+        statsHandler.removeCallbacks(sessionStatsSampler)
+        sessionStartedAt = SystemClock.elapsedRealtime()
+        rxBaseline = TrafficStats.getUidRxBytes(applicationInfo.uid).takeIf { it >= 0L }
+        txBaseline = TrafficStats.getUidTxBytes(applicationInfo.uid).takeIf { it >= 0L }
+        NoraState.updateSessionStats(
+            ConnectionSessionStats(
+                active = true,
+                hasSession = true,
+                elapsedMillis = 0L,
+                downloadedBytes = if (rxBaseline == null) null else 0L,
+                uploadedBytes = if (txBaseline == null) null else 0L
+            )
+        )
+        statsHandler.post(sessionStatsSampler)
+    }
+
+    private fun sampleSessionStats(): ConnectionSessionStats {
+        val now = SystemClock.elapsedRealtime()
+        val rxNow = TrafficStats.getUidRxBytes(applicationInfo.uid)
+        val txNow = TrafficStats.getUidTxBytes(applicationInfo.uid)
+        val stats = ConnectionSessionStats(
+            active = true,
+            hasSession = true,
+            elapsedMillis = (now - sessionStartedAt).coerceAtLeast(0L),
+            downloadedBytes = trafficDelta(rxNow, rxBaseline),
+            uploadedBytes = trafficDelta(txNow, txBaseline)
+        )
+        NoraState.updateSessionStats(stats)
+        return stats
+    }
+
+    private fun finishSessionStats() {
+        if (sessionStartedAt == 0L) return
+        statsHandler.removeCallbacks(sessionStatsSampler)
+        val stats = sampleSessionStats().copy(active = false)
+        NoraState.updateSessionStats(stats)
+        NoraState.persistSessionStats(this, stats)
+        sessionStartedAt = 0L
+        rxBaseline = null
+        txBaseline = null
+    }
+
+    private fun trafficDelta(current: Long, baseline: Long?): Long? =
+        if (current >= 0L && baseline != null && current >= baseline) current - baseline else null
+
     override fun onRevoke() {
         stopConnection()
         super.onRevoke()
     }
 
     override fun onDestroy() {
+        finishSessionStats()
         NoraState.protectSocket = null
         if (!stopping) {
             runCatching { invoke("stopXray") }
