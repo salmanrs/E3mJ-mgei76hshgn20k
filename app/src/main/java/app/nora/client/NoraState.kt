@@ -1,5 +1,6 @@
 package app.nora.client
 
+import java.net.Socket
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -11,6 +12,9 @@ enum class VpnStatus {
 }
 
 object NoraState {
+    @Volatile
+    var protectSocket: ((Socket) -> Boolean)? = null
+
     private val mutableStatus = MutableStateFlow(VpnStatus.DISCONNECTED)
     private val mutableProfile = MutableStateFlow<String?>(null)
     private val mutableMessage = MutableStateFlow<String?>(null)
