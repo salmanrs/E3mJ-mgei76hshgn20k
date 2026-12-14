@@ -1,6 +1,8 @@
 package app.nora.client
 
+import android.util.Base64
 import libXray.LibXray
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URL
 import java.net.URLDecoder
@@ -9,42 +11,72 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
 object ProfileImporter {
-    fun parse(input: String): List<ServerProfile> {
+    fun parse(input: String, subscriptionIdOverride: String? = null): List<ServerProfile> {
         val source = input.trim()
         require(source.isNotEmpty()) { "یک لینک یا کانفیگ وارد کن." }
 
-        val content = when {
-            source.startsWith("https://", ignoreCase = true) -> downloadSubscription(source)
+        val isSubscription = source.startsWith("https://", ignoreCase = true)
+        val downloadedContent = when {
+            isSubscription -> downloadSubscription(source)
             source.startsWith("http://", ignoreCase = true) ->
                 throw IllegalArgumentException("لینک اشتراک باید با HTTPS شروع شود.")
             else -> source
         }
 
-        require(content.toByteArray(Charsets.UTF_8).size <= 2 * 1024 * 1024) {
+        require(downloadedContent.toByteArray(Charsets.UTF_8).size <= 2 * 1024 * 1024) {
             "حجم کانفیگ یا اشتراک بیش از حد مجاز است."
         }
 
-        val request = JSONObject()
-            .put("apiVersion", 3)
-            .put("method", "convertShareLinksToXrayJson")
-            .put("payload", JSONObject().put("text", content))
+        val content = normalizeSubscriptionText(downloadedContent)
+        val legacyVmess = mutableListOf<Pair<JSONObject, String>>()
+        val shareText = content.lineSequence().mapNotNull { rawLine ->
+            val line = rawLine.trim()
+            if (line.startsWith("vmess://", ignoreCase = true)) {
+                val parsed = parseLegacyVmess(line)
+                if (parsed != null) {
+                    legacyVmess += parsed
+                    null
+                } else rawLine
+            } else rawLine
+        }.joinToString("\n").trim()
 
-        val response = JSONObject(LibXray.invoke(request.toString()))
-        if (!response.optBoolean("success")) {
-            val detail = response.optString("error").takeIf { it.isNotBlank() }
-            throw IllegalArgumentException(detail ?: "کانفیگ قابل شناسایی نبود.")
+        val outbounds = JSONArray()
+        val legacyNames = mutableMapOf<String, String>()
+        if (shareText.isNotBlank()) {
+            val request = JSONObject()
+                .put("apiVersion", 3)
+                .put("method", "convertShareLinksToXrayJson")
+                .put("payload", JSONObject().put("text", shareText))
+
+            val response = JSONObject(LibXray.invoke(request.toString()))
+            if (!response.optBoolean("success")) {
+                val detail = response.optString("error").takeIf { it.isNotBlank() }
+                throw IllegalArgumentException(detail ?: "کانفیگ قابل شناسایی نبود.")
+            }
+            val converted = response.optJSONObject("data")?.optJSONArray("outbounds")
+            if (converted != null) {
+                for (index in 0 until converted.length()) {
+                    converted.optJSONObject(index)?.let(outbounds::put)
+                }
+            }
         }
-
-        val outbounds = response.optJSONObject("data")?.optJSONArray("outbounds")
-            ?: throw IllegalArgumentException("در این فایل، سرور قابل استفاده‌ای پیدا نشد.")
-        require(outbounds.length() > 0) { "در این اشتراک، سرور قابل استفاده‌ای پیدا نشد." }
+        legacyVmess.forEach { (outbound, name) ->
+            outbounds.put(outbound)
+            legacyNames[outbound.optString("tag")] = name
+        }
+        require(outbounds.length() > 0) { "در این ورودی، سرور قابل استفاده‌ای پیدا نشد." }
+        require(outbounds.length() <= 300) { "یک ورودی نمی‌تواند بیشتر از ۳۰۰ سرور داشته باشد." }
 
         val fallbackName = readLinkName(source)
+        val subscriptionId = subscriptionIdOverride ?: if (isSubscription) {
+            "subscription-" + UUID.nameUUIDFromBytes(source.toByteArray(Charsets.UTF_8)).toString().take(16)
+        } else null
         val usedTags = mutableSetOf<String>()
         return buildList {
             for (index in 0 until outbounds.length()) {
                 val outbound = outbounds.optJSONObject(index) ?: continue
                 val tag = outbound.optString("tag").trim()
+                val preferredName = legacyNames[tag]
                 val uniqueTag = when {
                     tag.isBlank() -> "nora-proxy-" + (index + 1)
                     !usedTags.contains(tag) -> tag
@@ -54,6 +86,7 @@ object ProfileImporter {
                 outbound.put("tag", uniqueTag)
 
                 val displayName = when {
+                    !preferredName.isNullOrBlank() -> preferredName
                     tag.isNotBlank() && !tag.startsWith("outbound-", ignoreCase = true) -> tag
                     !fallbackName.isNullOrBlank() -> fallbackName
                     else -> "سرور " + (index + 1)
@@ -62,13 +95,104 @@ object ProfileImporter {
                     ServerProfile(
                         id = UUID.randomUUID().toString(),
                         name = displayName,
-                        outboundJson = outbound.toString()
+                        outboundJson = outbound.toString(),
+                        subscriptionId = subscriptionId
                     )
                 )
             }
         }.ifEmpty {
             throw IllegalArgumentException("در این ورودی، سرور قابل استفاده‌ای پیدا نشد.")
         }
+    }
+
+    private fun normalizeSubscriptionText(content: String): String {
+        val trimmed = content.trim()
+        if (trimmed.contains("://") || trimmed.startsWith("{")) return trimmed
+        val decoded = decodeBase64(trimmed) ?: return trimmed
+        return String(decoded, StandardCharsets.UTF_8).trim().takeIf { it.contains("://") } ?: trimmed
+    }
+
+    private fun parseLegacyVmess(link: String): Pair<JSONObject, String>? = runCatching {
+        val encoded = link.substringAfter("vmess://", "")
+        val data = JSONObject(String(decodeBase64(encoded) ?: return null, StandardCharsets.UTF_8))
+        val address = data.optString("add").ifBlank { data.optString("address") }
+        val port = data.optString("port").toIntOrNull() ?: data.optInt("port", -1)
+        val id = data.optString("id").trim()
+        require(address.isNotBlank() && port in 1..65535 && id.isNotBlank())
+
+        val user = JSONObject()
+            .put("id", id)
+            .put("alterId", data.optString("aid", "0").toIntOrNull()?.coerceIn(0, 65535) ?: 0)
+            .put("security", data.optString("scy").ifBlank { "auto" })
+        val server = JSONObject()
+            .put("address", address)
+            .put("port", port)
+            .put("users", JSONArray().put(user))
+        val outbound = JSONObject()
+            .put("protocol", "vmess")
+            .put("settings", JSONObject().put("vnext", JSONArray().put(server)))
+            .put("streamSettings", legacyVmessStreamSettings(data))
+        val name = data.optString("ps").trim().ifBlank { address }
+        outbound.put("tag", name)
+        outbound to name
+    }.getOrNull()
+
+    private fun legacyVmessStreamSettings(data: JSONObject): JSONObject {
+        val network = data.optString("net").lowercase().ifBlank { "tcp" }
+        val stream = JSONObject().put("network", if (network == "tcp") "raw" else network)
+        when (network) {
+            "ws" -> {
+                val headers = JSONObject()
+                data.optString("host").takeIf { it.isNotBlank() }?.let { headers.put("Host", it) }
+                stream.put("wsSettings", JSONObject().put("path", data.optString("path", "/")).put("headers", headers))
+            }
+            "grpc" -> stream.put(
+                "grpcSettings",
+                JSONObject()
+                    .put("serviceName", data.optString("path"))
+                    .put("multiMode", data.optString("type").equals("multi", ignoreCase = true))
+            )
+            "http", "h2" -> stream
+                .put("network", "http")
+                .put("httpSettings", JSONObject()
+                    .put("path", data.optString("path", "/"))
+                    .put("host", JSONArray().put(data.optString("host"))))
+            "tcp" -> {
+                val headerType = data.optString("type").ifBlank { "none" }
+                val header = JSONObject().put("type", headerType)
+                if (headerType.equals("http", ignoreCase = true)) {
+                    val headers = JSONObject()
+                    data.optString("host").takeIf { it.isNotBlank() }?.let { headers.put("Host", JSONArray().put(it)) }
+                    val request = JSONObject()
+                        .put("version", "1.1")
+                        .put("method", "GET")
+                        .put("path", JSONArray().put("/"))
+                        .put("headers", headers)
+                    header.put("request", request)
+                }
+                stream.put("rawSettings", JSONObject().put("header", header))
+            }
+        }
+
+        val tlsMode = data.optString("tls").lowercase()
+        if (tlsMode == "tls" || tlsMode == "1") {
+            val tls = JSONObject()
+            val serverName = data.optString("sni").ifBlank { data.optString("host") }
+            if (serverName.isNotBlank()) tls.put("serverName", serverName)
+            data.optString("fp").takeIf { it.isNotBlank() }?.let { tls.put("fingerprint", it) }
+            data.optString("alpn").takeIf { it.isNotBlank() }?.let { alpn ->
+                tls.put("alpn", JSONArray().apply { alpn.split(',').map(String::trim).filter(String::isNotBlank).forEach(::put) })
+            }
+            stream.put("security", "tls").put("tlsSettings", tls)
+        }
+        return stream
+    }
+
+    private fun decodeBase64(value: String): ByteArray? {
+        val clean = value.trim().replace("-", "+").replace("_", "/")
+        val padded = clean + "=".repeat((4 - clean.length % 4) % 4)
+        return runCatching { Base64.decode(padded, Base64.DEFAULT) }.getOrNull()
+            ?: runCatching { Base64.decode(padded, Base64.URL_SAFE or Base64.NO_WRAP) }.getOrNull()
     }
 
     private fun downloadSubscription(address: String): String {
@@ -79,10 +203,6 @@ object ProfileImporter {
         connection.instanceFollowRedirects = true
         connection.setRequestProperty("User-Agent", "Nora Android Client")
         return try {
-            val finalUrl = connection.url
-            require(finalUrl.protocol.equals("https", ignoreCase = true)) {
-                "اشتراک به یک نشانی ناامن هدایت شد."
-            }
             val bytes = connection.inputStream.use { stream ->
                 val output = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
@@ -95,6 +215,9 @@ object ProfileImporter {
                     output.write(buffer, 0, count)
                 }
                 output.toByteArray()
+            }
+            require(connection.url.protocol.equals("https", ignoreCase = true)) {
+                "اشتراک به یک نشانی ناامن هدایت شد."
             }
             String(bytes, StandardCharsets.UTF_8)
         } finally {

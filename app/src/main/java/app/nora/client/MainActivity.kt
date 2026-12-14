@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Person
@@ -113,6 +114,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URL
 import java.util.Locale
 
 private val NoraBackground: Color
@@ -154,6 +156,11 @@ private val NoraFontFamily = FontFamily(
 
 private fun tr(text: String): String = if (NoraPreferences.language == "en") {
     when {
+        text.startsWith("اشتراک به‌روز شد؛ ") -> "Subscription refreshed; " + text.removePrefix("اشتراک به‌روز شد؛ ").replace(" سرور بررسی شد.", " profiles checked.")
+        Regex("^\\d+ کانفیگ رایگان اضافه یا به‌روز شد\\.$").matches(text) ->
+            "${text.substringBefore(' ')} free configurations added or updated."
+        text.startsWith("اشتراک به‌روز شد؛") -> "Subscription refreshed."
+        text.startsWith("خطا در اتصال") -> text.replaceFirst("خطا در اتصال", "Connection error")
         text.startsWith("پروفایل: ") -> "Profile: " + text.removePrefix("پروفایل: ")
         text.startsWith("پینگ واقعی: ") -> "Proxy delay: " + text.removePrefix("پینگ واقعی: ")
         text.startsWith("اتصال برقرار شد") -> text.replaceFirst("اتصال برقرار شد", "Connected")
@@ -188,10 +195,11 @@ private val englishText = mapOf(
     "وضعیت تونل" to "Tunnel status", "فعال" to "Active", "خطا" to "Error", "قطع" to "Disconnected",
     "سرور" to "Location", "انتخاب نشده" to "Not selected", "پروفایل‌های ذخیره‌شده" to "Saved profiles",
     "هنوز سروری اضافه نکرده‌ای" to "No locations yet", "با لینک یا QR، اولین پروفایل را وارد کن." to "Import your first profile using a link or QR code.",
+    "برنامه‌ای پیدا نشد." to "No apps found.",
     "پروفایل Xray" to "Xray profile", "انتخاب‌شده" to "Selected", "سرورهای من" to "My locations",
     "همهٔ سرورها" to "All locations", "پروفایل ذخیره‌شده" to "Saved profiles", "همهٔ سرورها" to "All locations",
     "افزودن سرور" to "Add server", "لینک تکی، نشانی اشتراک HTTPS یا JSON کانفیگ Xray را وارد کن." to "Enter a server link, HTTPS subscription URL, or Xray JSON.",
-    "لینک یا JSON کانفیگ" to "Link or Xray JSON", "چسباندن از حافظه" to "Paste from clipboard", "افزودن" to "Add", "انصراف" to "Cancel",
+    "لینک یا JSON کانفیگ" to "Link or Xray JSON", "چسباندن از حافظه" to "Paste from clipboard", "چسباندن از کلیپ‌بورد" to "Paste from clipboard", "افزودن" to "Add", "انصراف" to "Cancel",
     "سرور اضافه شد." to "Location added.", "متنی در حافظهٔ موقت نیست." to "Clipboard is empty.", "لینک یا کانفیگ را وارد کن." to "Enter a link or configuration.",
     "حساب من" to "My account", "وضعیت حساب و پروفایل‌های این دستگاه" to "Account status and profiles on this device",
     "حساب سرویس نورا" to "Nora service account", "ورود حسابی تنظیم نشده" to "Account sign-in is not configured",
@@ -216,6 +224,14 @@ private val englishText = mapOf(
     "جستجوی کشور یا سرور" to "Search countries or locations", "پینگ همهٔ موقعیت‌ها" to "Ping all locations", "مرتب‌سازی: پینگ" to "Sort: ping",
     "مرتب‌سازی" to "Sort locations", "بر اساس کمترین تأخیر پروکسی اندازه‌گیری‌شده" to "Sorted by measured proxy delay", "برای مقایسه، پینگ سرورها را بگیر" to "Ping locations to compare",
     "پینگ همه" to "Ping all", "استفاده" to "Use", "بررسی" to "Check", "پروفایل واردشده" to "Imported profile",
+    "کانفیگ رایگان" to "Free configurations", "دریافت و به‌روزرسانی فهرست کانفیگ‌های عمومی نورا" to "Fetch and update Nora's public configuration list", "دریافت" to "Get configs",
+    "اشتراک‌ها" to "Subscriptions", "برای دریافت سرورهای تازه، اشتراک را به‌روزرسانی کن." to "Refresh a subscription to get the latest servers.",
+    "نشانی ذخیره‌شده روی این دستگاه" to "Address stored on this device", "به‌روزرسانی" to "Refresh", "ویرایش لینک" to "Edit link",
+    "ویرایش لینک اشتراک" to "Edit subscription link", "نشانی جدید پس از دریافت موفق جایگزین می‌شود." to "The address is replaced after a successful fetch.",
+    "لینک اشتراک HTTPS" to "HTTPS subscription link", "ذخیره و دریافت" to "Save and fetch",
+    "اشتراک به‌روز شد." to "Subscription refreshed.", "لینک اشتراک به‌روزرسانی شد." to "Subscription link updated.",
+    "کانفیگ رایگان هنوز تنظیم نشده است." to "Free configurations are not set up yet.", "دریافت بعضی اشتراک‌های رایگان انجام نشد." to "Some free subscriptions could not be fetched.",
+    "کانفیگ رایگانی دریافت نشد." to "No free configurations were received.", "دریافت کانفیگ رایگان انجام نشد." to "Could not fetch free configurations.",
     "مسیریابی هوشمند" to "SMART ROUTING", "وضعیت زنده" to "LIVE STATUS", "هنوز متصل نیست" to "Not connected",
     "تونل روی این دستگاه فعال است." to "The tunnel is active on this device.", "موقعیت را انتخاب کن و هر وقت آماده بودی وصل شو." to "Choose a location and connect when you are ready.",
     "موقعیت" to "Location", "پروتکل" to "Protocol", "تونل فعال" to "Tunnel active", "متصل نیست" to "Not connected",
@@ -352,6 +368,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val context = this@MainActivity
                     var profiles by remember { mutableStateOf(ProfileStore.load(context)) }
+                    var subscriptionSources by remember { mutableStateOf(SubscriptionStore.load(context)) }
+                    var refreshingSubscriptionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    var loadingFreeConfigs by remember { mutableStateOf(false) }
                     var selectedId by remember {
                         mutableStateOf(
                             ProfileStore.selectedId(context)
@@ -371,6 +390,13 @@ class MainActivity : ComponentActivity() {
                                 val imported = withContext(Dispatchers.IO) {
                                     ProfileImporter.parse(raw)
                                 }
+                                if (raw.trim().startsWith("https://", ignoreCase = true)) {
+                                    val id = imported.firstOrNull()?.subscriptionId
+                                    if (id != null) {
+                                        val source = SubscriptionSource(id, subscriptionTitle(raw), raw.trim())
+                                        subscriptionSources = SubscriptionStore.upsert(context, source)
+                                    }
+                                }
                                 profiles = ProfileStore.append(context, profiles, imported)
                                 selectedId = imported.firstOrNull()?.id ?: selectedId
                                 selectedId?.let { ProfileStore.select(context, it) }
@@ -385,6 +411,90 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    val refreshSubscription: (SubscriptionSource) -> Unit = { source ->
+                        if (source.id !in refreshingSubscriptionIds) {
+                            refreshingSubscriptionIds = refreshingSubscriptionIds + source.id
+                            scope.launch {
+                                try {
+                                    val imported = withContext(Dispatchers.IO) {
+                                        ProfileImporter.parse(source.url, source.id)
+                                    }
+                                    profiles = ProfileStore.append(context, profiles, imported)
+                                    selectedId = ProfileStore.selectedId(context)
+                                    snackbarHost.showSnackbar("اشتراک به‌روز شد؛ ${imported.size} سرور بررسی شد.")
+                                } catch (error: Exception) {
+                                    snackbarHost.showSnackbar(error.message?.take(160) ?: "به‌روزرسانی اشتراک انجام نشد.")
+                                } finally {
+                                    refreshingSubscriptionIds = refreshingSubscriptionIds - source.id
+                                }
+                            }
+                        }
+                    }
+                    val updateSubscription: (SubscriptionSource, String) -> Unit = { source, newUrl ->
+                        if (source.id !in refreshingSubscriptionIds) {
+                            refreshingSubscriptionIds = refreshingSubscriptionIds + source.id
+                            scope.launch {
+                                try {
+                                    val updatedUrl = newUrl.trim()
+                                    val imported = withContext(Dispatchers.IO) {
+                                        ProfileImporter.parse(updatedUrl, source.id)
+                                    }
+                                    profiles = ProfileStore.append(context, profiles, imported)
+                                    selectedId = ProfileStore.selectedId(context)
+                                    subscriptionSources = SubscriptionStore.upsert(
+                                        context,
+                                        source.copy(title = subscriptionTitle(updatedUrl), url = updatedUrl)
+                                    )
+                                    snackbarHost.showSnackbar("لینک اشتراک به‌روزرسانی شد.")
+                                } catch (error: Exception) {
+                                    snackbarHost.showSnackbar(error.message?.take(160) ?: "به‌روزرسانی لینک انجام نشد.")
+                                } finally {
+                                    refreshingSubscriptionIds = refreshingSubscriptionIds - source.id
+                                }
+                            }
+                        }
+                    }
+                    val loadFreeConfigs: () -> Unit = {
+                        if (!loadingFreeConfigs) {
+                            loadingFreeConfigs = true
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        val catalog = FreeConfigRepository.fetchCatalog()
+                                        val catalogIds = catalog.map { "free:${it.id}" }.toSet()
+                                        val imported = mutableListOf<ServerProfile>()
+                                        var failedSources = 0
+                                        catalog.forEach { source ->
+                                            try {
+                                                imported += ProfileImporter.parse(source.url, "free:${source.id}")
+                                            } catch (_: Exception) {
+                                                failedSources++
+                                            }
+                                        }
+                                        require(imported.size <= 200) { "فهرست رایگان بیشتر از ۲۰۰ سرور دارد." }
+                                        var updated = ProfileStore.append(context, profiles, imported)
+                                        val staleIds = profiles.mapNotNull { it.subscriptionId }
+                                            .filter { it.startsWith("free:") && it !in catalogIds }
+                                            .toSet()
+                                        updated = ProfileStore.removeSubscriptions(context, updated, staleIds)
+                                        Triple(catalog.size, imported.size, updated to failedSources)
+                                    }
+                                    profiles = result.third.first
+                                    selectedId = ProfileStore.selectedId(context)
+                                    when {
+                                        result.first == 0 -> snackbarHost.showSnackbar("کانفیگ رایگان هنوز تنظیم نشده است.")
+                                        result.second > 0 -> snackbarHost.showSnackbar("${result.second} کانفیگ رایگان اضافه یا به‌روز شد.")
+                                        result.third.second > 0 -> snackbarHost.showSnackbar("دریافت بعضی اشتراک‌های رایگان انجام نشد.")
+                                        else -> snackbarHost.showSnackbar("کانفیگ رایگانی دریافت نشد.")
+                                    }
+                                } catch (error: Exception) {
+                                    snackbarHost.showSnackbar(error.message?.take(160) ?: "دریافت کانفیگ رایگان انجام نشد.")
+                                } finally {
+                                    loadingFreeConfigs = false
+                                }
+                            }
+                        }
+                    }
                     scannedLinkHandler = importHandler
 
                     NoraApp(
@@ -394,6 +504,9 @@ class MainActivity : ComponentActivity() {
                         activeProfile = activeProfile,
                         statusMessage = statusMessage,
                         sessionStats = sessionStats,
+                        subscriptionSources = subscriptionSources,
+                        refreshingSubscriptionIds = refreshingSubscriptionIds,
+                        loadingFreeConfigs = loadingFreeConfigs,
                         snackbarHost = snackbarHost,
                         onSelectProfile = { profile ->
                             selectedId = profile.id
@@ -405,6 +518,9 @@ class MainActivity : ComponentActivity() {
                             scope.launch { snackbarHost.showSnackbar("پروفایل حذف شد.") }
                         },
                         onImport = importHandler,
+                        onRefreshSubscription = refreshSubscription,
+                        onUpdateSubscription = updateSubscription,
+                        onLoadFreeConfigs = loadFreeConfigs,
                         onScan = {
                             val options = ScanOptions()
                                 .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -470,10 +586,16 @@ private fun NoraApp(
     activeProfile: String?,
     statusMessage: String?,
     sessionStats: ConnectionSessionStats,
+    subscriptionSources: List<SubscriptionSource>,
+    refreshingSubscriptionIds: Set<String>,
+    loadingFreeConfigs: Boolean,
     snackbarHost: SnackbarHostState,
     onSelectProfile: (ServerProfile) -> Unit,
     onRemoveProfile: (ServerProfile) -> Unit,
     onImport: (String) -> Unit,
+    onRefreshSubscription: (SubscriptionSource) -> Unit,
+    onUpdateSubscription: (SubscriptionSource, String) -> Unit,
+    onLoadFreeConfigs: () -> Unit,
     onScan: () -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
@@ -595,6 +717,9 @@ private fun NoraApp(
             1 -> ServersScreen(
                 modifier = Modifier.padding(padding),
                 profiles = profiles,
+                subscriptionSources = subscriptionSources,
+                refreshingSubscriptionIds = refreshingSubscriptionIds,
+                loadingFreeConfigs = loadingFreeConfigs,
                 selectedId = selectedId,
                 onSelect = onSelectProfile,
                 onRemove = onRemoveProfile,
@@ -604,6 +729,9 @@ private fun NoraApp(
                     inputValue = ""
                     showImportDialog = true
                 },
+                onRefreshSubscription = onRefreshSubscription,
+                onUpdateSubscription = onUpdateSubscription,
+                onLoadFreeConfigs = onLoadFreeConfigs,
                 onScan = onScan
             )
             2 -> AccountScreen(
@@ -642,7 +770,7 @@ private fun NoraApp(
                         placeholder = { Text("لینک یا JSON کانفیگ") },
                         shape = RoundedCornerShape(15.dp)
                     )
-                    TextButton(
+                    OutlinedButton(
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             val pasted = clipboard.primaryClip
@@ -652,9 +780,14 @@ private fun NoraApp(
                                 .orEmpty()
                             if (pasted.isBlank()) onMessage("متنی در حافظهٔ موقت نیست.")
                             else inputValue = pasted
-                        }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        border = BorderStroke(1.dp, NoraLine),
+                        shape = RoundedCornerShape(13.dp)
                     ) {
-                        Text("چسباندن از حافظه")
+                        Icon(Icons.Filled.ContentPaste, contentDescription = null, tint = NoraAccent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("چسباندن از کلیپ‌بورد", color = NoraInk)
                     }
                 }
             },
@@ -1232,17 +1365,26 @@ private fun CompactProfileCard(
 private fun ServersScreen(
     modifier: Modifier,
     profiles: List<ServerProfile>,
+    subscriptionSources: List<SubscriptionSource>,
+    refreshingSubscriptionIds: Set<String>,
+    loadingFreeConfigs: Boolean,
     selectedId: String?,
     onSelect: (ServerProfile) -> Unit,
     onRemove: (ServerProfile) -> Unit,
     onPing: (ServerProfile) -> Unit,
     onPingAll: () -> Unit,
     onOpenImport: () -> Unit,
+    onRefreshSubscription: (SubscriptionSource) -> Unit,
+    onUpdateSubscription: (SubscriptionSource, String) -> Unit,
+    onLoadFreeConfigs: () -> Unit,
     onScan: () -> Unit
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf("default") }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var editingSource by remember { mutableStateOf<SubscriptionSource?>(null) }
+    var editedUrl by remember { mutableStateOf("") }
     val filtered = profiles.filter { it.name.contains(query.trim(), ignoreCase = true) }
     val visibleProfiles = when (sortMode) {
         "ping" -> filtered.sortedWith(compareBy<ServerProfile> { ProfileProbeState.latencies[it.id] ?: Long.MAX_VALUE }.thenBy { it.name.lowercase(Locale.ROOT) })
@@ -1272,6 +1414,66 @@ private fun ServersScreen(
                 label = { Text("جستجوی کشور یا سرور") },
                 shape = RoundedCornerShape(13.dp)
             )
+        }
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = NoraAccentSoft),
+                border = BorderStroke(1.dp, NoraAccent.copy(alpha = 0.18f)),
+                shape = RoundedCornerShape(17.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(NoraSurface), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Public, contentDescription = null, tint = NoraAccent)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("کانفیگ رایگان", color = NoraInk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("دریافت و به‌روزرسانی فهرست کانفیگ‌های عمومی نورا", color = NoraMuted, fontSize = 10.sp, lineHeight = 15.sp)
+                    }
+                    Button(
+                        onClick = onLoadFreeConfigs,
+                        enabled = !loadingFreeConfigs,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 9.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = NoraAccent)
+                    ) {
+                        if (loadingFreeConfigs) CircularProgressIndicator(Modifier.size(17.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Text("دریافت", fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+        if (subscriptionSources.isNotEmpty()) {
+            item {
+                SettingsGroup(title = "اشتراک‌ها", subtitle = "برای دریافت سرورهای تازه، اشتراک را به‌روزرسانی کن.") {
+                    subscriptionSources.forEach { source ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(source.title, color = NoraInk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("نشانی ذخیره‌شده روی این دستگاه", color = NoraMuted, fontSize = 9.sp)
+                            }
+                            TextButton(
+                                onClick = { onRefreshSubscription(source) },
+                                enabled = source.id !in refreshingSubscriptionIds,
+                                contentPadding = PaddingValues(horizontal = 7.dp)
+                            ) {
+                                if (source.id in refreshingSubscriptionIds) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = NoraAccent)
+                                else Text("به‌روزرسانی", fontSize = 10.sp, color = NoraAccent)
+                            }
+                            TextButton(
+                                onClick = { editedUrl = source.url; editingSource = source },
+                                contentPadding = PaddingValues(horizontal = 5.dp)
+                            ) { Text("ویرایش لینک", fontSize = 10.sp, color = NoraMuted) }
+                        }
+                    }
+                }
+            }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1340,12 +1542,6 @@ private fun ServersScreen(
         }
         if (profiles.isEmpty()) {
             item { EmptyProfilesCard() }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = onOpenImport, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = NoraAccent)) { Text("افزودن لینک") }
-                    OutlinedButton(onClick = onScan, modifier = Modifier.weight(1f)) { Text("اسکن QR") }
-                }
-            }
         } else if (visibleProfiles.isEmpty()) {
             item { SettingsCard("نتیجه‌ای نیست", "عبارت جستجو را تغییر بده.") }
         } else {
@@ -1367,6 +1563,49 @@ private fun ServersScreen(
                 OutlinedButton(onClick = onScan, modifier = Modifier.weight(1f)) { Text("اسکن QR") }
             }
         }
+    }
+    editingSource?.let { source ->
+        AlertDialog(
+            onDismissRequest = { editingSource = null },
+            title = { Text("ویرایش لینک اشتراک", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("نشانی جدید پس از دریافت موفق جایگزین می‌شود.", color = NoraMuted, fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = editedUrl,
+                        onValueChange = { editedUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4,
+                        label = { Text("لینک اشتراک HTTPS") },
+                        shape = RoundedCornerShape(13.dp)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val pasted = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            if (pasted.isNotBlank()) editedUrl = pasted.trim()
+                        },
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        border = BorderStroke(1.dp, NoraLine)
+                    ) {
+                        Icon(Icons.Filled.ContentPaste, contentDescription = null, tint = NoraAccent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("چسباندن از کلیپ‌بورد", color = NoraInk)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onUpdateSubscription(source, editedUrl); editingSource = null },
+                    enabled = editedUrl.trim().startsWith("https://", ignoreCase = true),
+                    colors = ButtonDefaults.buttonColors(containerColor = NoraAccent)
+                ) { Text("ذخیره و دریافت") }
+            },
+            dismissButton = { TextButton(onClick = { editingSource = null }) { Text("انصراف") } },
+            containerColor = NoraSurface,
+            shape = RoundedCornerShape(22.dp)
+        )
     }
 }
 
@@ -1541,7 +1780,11 @@ private fun ActivityScreen(modifier: Modifier, events: List<String>, onClear: ()
 @Composable
 private fun SettingsScreen(modifier: Modifier) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showAppPicker by remember { mutableStateOf(false) }
+    var loadingInstalledApps by remember { mutableStateOf(false) }
+    var installedAppsLoaded by remember { mutableStateOf(false) }
+    var installedApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var appSearch by remember { mutableStateOf("") }
     var draftPackages by remember { mutableStateOf(NoraPreferences.splitPackages) }
     var portText by remember { mutableStateOf(NoraPreferences.socksPort.toString()) }
@@ -1549,7 +1792,6 @@ private fun SettingsScreen(modifier: Modifier) {
     var fragmentLengthText by remember { mutableStateOf(NoraPreferences.fragmentLength) }
     var fragmentDelayText by remember { mutableStateOf(NoraPreferences.fragmentDelay) }
     var accentMenuExpanded by remember { mutableStateOf(false) }
-    val installedApps = remember { loadLaunchableApps(context) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -1786,6 +2028,19 @@ private fun SettingsScreen(modifier: Modifier) {
                             appSearch = ""
                             draftPackages = NoraPreferences.splitPackages
                             showAppPicker = true
+                            if (!installedAppsLoaded && !loadingInstalledApps) {
+                                loadingInstalledApps = true
+                                scope.launch {
+                                    try {
+                                        installedApps = withContext(Dispatchers.IO) {
+                                            runCatching { loadLaunchableApps(context) }.getOrDefault(emptyList())
+                                        }
+                                    } finally {
+                                        installedAppsLoaded = true
+                                        loadingInstalledApps = false
+                                    }
+                                }
+                            }
                         },
                         enabled = !NoraPreferences.proxyOnly,
                         border = BorderStroke(1.dp, NoraLine)
@@ -1816,20 +2071,26 @@ private fun SettingsScreen(modifier: Modifier) {
                         singleLine = true,
                         label = { Text("جستجوی برنامه") }
                     )
-                    LazyColumn(Modifier.height(340.dp)) {
-                        items(visibleApps, key = { it.packageName }) { app ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    draftPackages = if (app.packageName in draftPackages) draftPackages - app.packageName else draftPackages + app.packageName
-                                }.padding(vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = app.packageName in draftPackages, onCheckedChange = { checked ->
-                                    draftPackages = if (checked) draftPackages + app.packageName else draftPackages - app.packageName
-                                })
-                                Column {
-                                    Text(app.label, color = NoraInk, fontSize = 13.sp)
-                                    Text(app.packageName, color = NoraMuted, fontSize = 9.sp)
+                    when {
+                        loadingInstalledApps -> Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
+                            CircularProgressIndicator(Modifier.size(24.dp), color = NoraAccent, strokeWidth = 2.dp)
+                        }
+                        installedApps.isEmpty() -> Text("برنامه‌ای پیدا نشد.", color = NoraMuted, fontSize = 12.sp)
+                        else -> LazyColumn(Modifier.height(340.dp)) {
+                            items(visibleApps, key = { it.packageName }) { app ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        draftPackages = if (app.packageName in draftPackages) draftPackages - app.packageName else draftPackages + app.packageName
+                                    }.padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(checked = app.packageName in draftPackages, onCheckedChange = { checked ->
+                                        draftPackages = if (checked) draftPackages + app.packageName else draftPackages - app.packageName
+                                    })
+                                    Column {
+                                        Text(app.label, color = NoraInk, fontSize = 13.sp)
+                                        Text(app.packageName, color = NoraMuted, fontSize = 9.sp)
+                                    }
                                 }
                             }
                         }
@@ -1858,6 +2119,12 @@ private fun loadLaunchableApps(context: Context): List<InstalledApp> {
         .map { InstalledApp(packageManager.getApplicationLabel(it).toString(), it.packageName) }
         .sortedBy { it.label.lowercase() }
 }
+
+private fun subscriptionTitle(address: String): String =
+    runCatching { URL(address).host.take(80) }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+        ?: "اشتراک"
 
 @Composable
 private fun SettingsGroup(title: String, subtitle: String, content: @Composable ColumnScope.() -> Unit) {

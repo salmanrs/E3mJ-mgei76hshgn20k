@@ -14,7 +14,14 @@ import javax.crypto.SecretKey
 data class ServerProfile(
     val id: String,
     val name: String,
-    val outboundJson: String
+    val outboundJson: String,
+    val subscriptionId: String? = null
+)
+
+data class SubscriptionSource(
+    val id: String,
+    val title: String,
+    val url: String
 )
 
 object ProfileStore {
@@ -34,7 +41,8 @@ object ProfileStore {
                         ServerProfile(
                             id = item.getString("id"),
                             name = item.getString("name"),
-                            outboundJson = item.getString("outbound")
+                            outboundJson = item.getString("outbound"),
+                            subscriptionId = item.optString("subscriptionId").takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -43,12 +51,34 @@ object ProfileStore {
     }
 
     fun append(context: Context, current: List<ServerProfile>, added: List<ServerProfile>): List<ServerProfile> {
-        val combined = current + added
+        val selected = selectedId(context)
+        val groups = added.filter { it.subscriptionId != null }.groupBy { it.subscriptionId!! }
+        val combined = current.toMutableList()
+        groups.forEach { (subscriptionId, replacement) ->
+            val firstIndex = combined.indexOfFirst { it.subscriptionId == subscriptionId }
+                .takeIf { it >= 0 } ?: combined.size
+            combined.removeAll { it.subscriptionId == subscriptionId }
+            combined.addAll(firstIndex.coerceAtMost(combined.size), replacement)
+        }
+        combined.addAll(added.filter { it.subscriptionId == null })
         persist(context, combined)
-        if (selectedId(context).isNullOrBlank() && combined.isNotEmpty()) {
-            select(context, combined.first().id)
+        if (selected.isNullOrBlank() || combined.none { it.id == selected }) {
+            val replacedSelected = current.firstOrNull { it.id == selected }?.subscriptionId
+                ?.let { subscriptionId -> groups[subscriptionId]?.firstOrNull()?.id }
+            select(context, replacedSelected ?: combined.firstOrNull()?.id)
         }
         return combined
+    }
+
+    fun removeSubscriptions(context: Context, current: List<ServerProfile>, ids: Set<String>): List<ServerProfile> {
+        if (ids.isEmpty()) return current
+        val selected = selectedId(context)
+        val remaining = current.filterNot { profile ->
+            profile.subscriptionId != null && profile.subscriptionId in ids
+        }
+        persist(context, remaining)
+        if (remaining.none { it.id == selected }) select(context, remaining.firstOrNull()?.id)
+        return remaining
     }
 
     fun remove(context: Context, current: List<ServerProfile>, id: String): List<ServerProfile> {
@@ -75,6 +105,7 @@ object ProfileStore {
                     .put("id", profile.id)
                     .put("name", profile.name)
                     .put("outbound", profile.outboundJson)
+                    .put("subscriptionId", profile.subscriptionId)
             )
         }
         val encrypted = LocalVault.encrypt(array.toString())
@@ -85,7 +116,7 @@ object ProfileStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
 
-private object LocalVault {
+internal object LocalVault {
     private const val KEY_ALIAS = "nora_profile_key_v1"
     private const val IV_LENGTH = 12
 
