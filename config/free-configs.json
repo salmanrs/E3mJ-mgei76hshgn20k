@@ -1,4 +1,10 @@
 {
   "schemaVersion": 1,
-  "sources": []
+  "sources": [
+    {
+      "id": "free1",
+      "name": "کانفیگ رایگان نورا",
+      "url": "https://hub.mos.ru/rkp/sub-roskompozor/raw/main/bl"
+    }
+  ]
 }
