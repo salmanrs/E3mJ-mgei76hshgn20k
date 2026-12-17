@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import libXray.LibXray
 import org.json.JSONArray
@@ -19,44 +21,52 @@ object ProfileProbe {
     private const val TIMEOUT_SECONDS = 7
     private const val PRIMARY_URL = "https://www.gstatic.com/generate_204"
     private const val FALLBACK_URL = "https://www.google.com/generate_204"
+    private val probeLock = Mutex()
 
-    suspend fun measureAll(profiles: List<ServerProfile>): ProfileProbeOutcome = withContext(Dispatchers.IO) {
-        if (profiles.isEmpty()) return@withContext ProfileProbeOutcome(emptyMap())
+    suspend fun measureAll(
+        profiles: List<ServerProfile>,
+        onBatch: (Map<String, Long?>) -> Unit = {}
+    ): ProfileProbeOutcome = probeLock.withLock {
+        withContext(Dispatchers.IO) {
+            if (profiles.isEmpty()) return@withContext ProfileProbeOutcome(emptyMap())
 
-        val state = runCatching {
-            invoke("getXrayState")
-        }.getOrNull()
-        if (state == null || !state.optBoolean("success")) {
-            return@withContext ProfileProbeOutcome(
-                emptyMap(),
-                "سنجش تأخیر Xray در دسترس نیست."
-            )
-        }
-        if (state.optJSONObject("data")?.optBoolean("running") == true) {
-            return@withContext ProfileProbeOutcome(
-                profiles.associate { it.id to null },
-                "برای پینگ واقعی، اتصال نورا را موقتاً قطع کن."
-            )
-        }
-
-        val results = linkedMapOf<String, Long?>()
-        for (batch in profiles.chunked(BATCH_SIZE)) {
-            val primary = runBatch(batch, PRIMARY_URL)
-            if (primary.message != null) {
-                return@withContext ProfileProbeOutcome(results + primary.latencies, primary.message)
+            val state = runCatching {
+                invoke("getXrayState")
+            }.getOrNull()
+            if (state == null || !state.optBoolean("success")) {
+                return@withContext ProfileProbeOutcome(
+                    emptyMap(),
+                    "سنجش تأخیر Xray در دسترس نیست."
+                )
             }
-            results.putAll(primary.latencies)
+            if (state.optJSONObject("data")?.optBoolean("running") == true) {
+                return@withContext ProfileProbeOutcome(
+                    profiles.associate { it.id to null },
+                    "برای پینگ واقعی، اتصال نورا را موقتاً قطع کن."
+                )
+            }
 
-            val failedProfiles = batch.filter { primary.latencies[it.id] == null }
-            if (failedProfiles.isNotEmpty()) {
-                val fallback = runBatch(failedProfiles, FALLBACK_URL)
-                if (fallback.message != null) {
-                    return@withContext ProfileProbeOutcome(results + fallback.latencies, fallback.message)
+            val results = linkedMapOf<String, Long?>()
+            for (batch in profiles.chunked(BATCH_SIZE)) {
+                val primary = runBatch(batch, PRIMARY_URL)
+                results.putAll(primary.latencies)
+                if (primary.message != null) {
+                    return@withContext ProfileProbeOutcome(results, primary.message)
                 }
-                results.putAll(fallback.latencies)
+
+                val failedProfiles = batch.filter { primary.latencies[it.id] == null }
+                if (failedProfiles.isNotEmpty()) {
+                    val fallback = runBatch(failedProfiles, FALLBACK_URL)
+                    results.putAll(fallback.latencies)
+                    if (fallback.message != null) {
+                        return@withContext ProfileProbeOutcome(results, fallback.message)
+                    }
+                }
+                val chunk = batch.associate { it.id to results[it.id] }
+                withContext(Dispatchers.Main.immediate) { onBatch(chunk) }
             }
+            ProfileProbeOutcome(results)
         }
-        ProfileProbeOutcome(results)
     }
 
     private fun runBatch(profiles: List<ServerProfile>, url: String): ProfileProbeOutcome {

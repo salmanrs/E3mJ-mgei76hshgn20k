@@ -27,13 +27,7 @@ object SubscriptionStore {
         }.getOrDefault(emptyList())
     }
 
-    fun upsert(context: Context, source: SubscriptionSource): List<SubscriptionSource> {
-        val sources = load(context).filterNot { it.id == source.id } + source
-        persist(context, sources)
-        return sources
-    }
-
-    private fun persist(context: Context, sources: List<SubscriptionSource>) {
+    fun save(context: Context, sources: List<SubscriptionSource>) {
         val array = JSONArray()
         sources.forEach { source ->
             array.put(
@@ -44,6 +38,12 @@ object SubscriptionStore {
             )
         }
         prefs(context).edit().putString(SOURCES_KEY, LocalVault.encrypt(array.toString())).apply()
+    }
+
+    fun merge(current: List<SubscriptionSource>, added: List<SubscriptionSource>): List<SubscriptionSource> {
+        val sources = current.associateByTo(linkedMapOf()) { it.id }
+        added.forEach { sources[it.id] = it }
+        return sources.values.toList()
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

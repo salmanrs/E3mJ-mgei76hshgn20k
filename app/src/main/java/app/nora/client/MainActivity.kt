@@ -9,9 +9,9 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,15 +27,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,6 +68,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -88,9 +94,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -111,6 +121,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -148,6 +160,9 @@ private val NoraAccentSoft: Color
     get() = NoraAccent.copy(alpha = if (NoraPreferences.darkTheme) 0.18f else 0.09f)
 private val NoraGreen = Color(0xFF27875B)
 private val NoraRed = Color(0xFFD74444)
+private const val ALL_SERVERS = "all"
+private const val MANUAL_SERVERS = "manual"
+private const val FREE_SERVERS = "free"
 private val NoraFontFamily = FontFamily(
     Font(R.font.vazirmatn_regular, FontWeight.Normal),
     Font(R.font.vazirmatn_medium, FontWeight.Medium),
@@ -226,6 +241,12 @@ private val englishText = mapOf(
     "پینگ همه" to "Ping all", "استفاده" to "Use", "بررسی" to "Check", "پروفایل واردشده" to "Imported profile",
     "کانفیگ رایگان" to "Free configurations", "دریافت و به‌روزرسانی فهرست کانفیگ‌های عمومی نورا" to "Fetch and update Nora's public configuration list", "دریافت" to "Get configs",
     "اشتراک‌ها" to "Subscriptions", "برای دریافت سرورهای تازه، اشتراک را به‌روزرسانی کن." to "Refresh a subscription to get the latest servers.",
+    "انتخاب اشتراک" to "Choose subscription", "سرورهای دستی" to "Manual servers",
+    "پینگ و اتصال" to "Ping and connect", "در حال سنجش پینگ" to "Measuring latency",
+    "در این گروه سروری نیست." to "No servers in this group.", "هیچ سروری به پینگ پاسخ نداد." to "No server responded to the latency check.",
+    "بعضی اشتراک‌ها وارد نشدند." to "Some subscriptions could not be imported.",
+    "این اشتراک قبلاً اضافه شده است." to "This subscription is already saved.",
+    "لینک، اشتراک HTTPS یا JSON را وارد کن. برای چند اشتراک، هر لینک را در یک خط بگذار." to "Enter a link, HTTPS subscription or JSON. For multiple subscriptions, put one URL per line.",
     "نشانی ذخیره‌شده روی این دستگاه" to "Address stored on this device", "به‌روزرسانی" to "Refresh", "ویرایش لینک" to "Edit link",
     "ویرایش لینک اشتراک" to "Edit subscription link", "نشانی جدید پس از دریافت موفق جایگزین می‌شود." to "The address is replaced after a successful fetch.",
     "لینک اشتراک HTTPS" to "HTTPS subscription link", "ذخیره و دریافت" to "Save and fetch",
@@ -313,6 +334,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         NoraPreferences.load(this)
         NoraState.restoreSessionStats(this)
 
@@ -355,12 +377,9 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) {
                 SideEffect {
                     val dark = NoraPreferences.darkTheme
-                    window.statusBarColor = if (dark) android.graphics.Color.rgb(16, 18, 22) else android.graphics.Color.rgb(244, 246, 248)
-                    window.navigationBarColor = window.statusBarColor
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        var flags = if (dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !dark) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-                        window.decorView.systemUiVisibility = flags
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
                     }
                 }
                 CompositionLocalProvider(
@@ -369,6 +388,7 @@ class MainActivity : ComponentActivity() {
                     val context = this@MainActivity
                     var profiles by remember { mutableStateOf(ProfileStore.load(context)) }
                     var subscriptionSources by remember { mutableStateOf(SubscriptionStore.load(context)) }
+                    var serverGroup by rememberSaveable { mutableStateOf(ALL_SERVERS) }
                     var refreshingSubscriptionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
                     var loadingFreeConfigs by remember { mutableStateOf(false) }
                     var selectedId by remember {
@@ -380,33 +400,50 @@ class MainActivity : ComponentActivity() {
                     val status by NoraState.status.collectAsState()
                     val activeProfile by NoraState.activeProfile.collectAsState()
                     val statusMessage by NoraState.message.collectAsState()
-                    val sessionStats by NoraState.sessionStats.collectAsState()
                     val snackbarHost = remember { SnackbarHostState() }
                     val scope = rememberCoroutineScope()
 
                     val importHandler: (String) -> Unit = { raw ->
                         scope.launch {
                             try {
-                                val imported = withContext(Dispatchers.IO) {
-                                    ProfileImporter.parse(raw)
-                                }
-                                if (raw.trim().startsWith("https://", ignoreCase = true)) {
-                                    val id = imported.firstOrNull()?.subscriptionId
-                                    if (id != null) {
-                                        val source = SubscriptionSource(id, subscriptionTitle(raw), raw.trim())
-                                        subscriptionSources = SubscriptionStore.upsert(context, source)
+                                val lines = raw.lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().toList()
+                                val subscriptionLinks = lines.size > 1 && lines.all { it.startsWith("https://", true) }
+                                val inputs = if (subscriptionLinks) lines else listOf(raw.trim())
+                                val knownSources = subscriptionSources.associateBy { it.url }
+                                val results = withContext(Dispatchers.IO) {
+                                    inputs.map { input ->
+                                        input to runCatching { ProfileImporter.parse(input, knownSources[input]?.id) }
                                     }
                                 }
+                                val imported = results.flatMap { (_, result) -> result.getOrDefault(emptyList()) }
+                                if (imported.isEmpty()) throw results.first().second.exceptionOrNull()
+                                    ?: IllegalArgumentException("واردکردن کانفیگ انجام نشد.")
+                                val sources = results.mapNotNull { (input, result) ->
+                                    if (input.startsWith("https://", true)) {
+                                        result.getOrNull()?.firstOrNull()?.subscriptionId?.let { id ->
+                                            knownSources[input] ?: SubscriptionSource(id, subscriptionTitle(input), input)
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                }
+                                if (sources.isNotEmpty()) {
+                                    subscriptionSources = SubscriptionStore.merge(subscriptionSources, sources)
+                                    SubscriptionStore.save(context, subscriptionSources)
+                                }
                                 profiles = ProfileStore.append(context, profiles, imported)
-                                selectedId = imported.firstOrNull()?.id ?: selectedId
-                                selectedId?.let { ProfileStore.select(context, it) }
-                                snackbarHost.showSnackbar(
+                                selectedId = ProfileStore.selectedId(context)
+                                serverGroup = sources.firstOrNull()?.id ?: MANUAL_SERVERS
+                                val message = if (results.any { it.second.isFailure }) "بعضی اشتراک‌ها وارد نشدند."
+                                else
                                     if (imported.size == 1) "سرور اضافه شد."
                                     else imported.size.toString() + " سرور اضافه شد."
-                                )
+                                snackbarHost.showSnackbar(tr(message))
+                            } catch (error: CancellationException) {
+                                throw error
                             } catch (error: Exception) {
                                 snackbarHost.showSnackbar(
-                                    error.message?.take(160) ?: "واردکردن کانفیگ انجام نشد."
+                                    tr(error.message?.take(160) ?: "واردکردن کانفیگ انجام نشد.")
                                 )
                             }
                         }
@@ -436,15 +473,19 @@ class MainActivity : ComponentActivity() {
                             scope.launch {
                                 try {
                                     val updatedUrl = newUrl.trim()
+                                    require(subscriptionSources.none { it.id != source.id && it.url == updatedUrl }) {
+                                        tr("این اشتراک قبلاً اضافه شده است.")
+                                    }
                                     val imported = withContext(Dispatchers.IO) {
                                         ProfileImporter.parse(updatedUrl, source.id)
                                     }
                                     profiles = ProfileStore.append(context, profiles, imported)
                                     selectedId = ProfileStore.selectedId(context)
-                                    subscriptionSources = SubscriptionStore.upsert(
-                                        context,
-                                        source.copy(title = subscriptionTitle(updatedUrl), url = updatedUrl)
+                                    subscriptionSources = SubscriptionStore.merge(
+                                        subscriptionSources,
+                                        listOf(source.copy(title = subscriptionTitle(updatedUrl), url = updatedUrl))
                                     )
+                                    SubscriptionStore.save(context, subscriptionSources)
                                     snackbarHost.showSnackbar("لینک اشتراک به‌روزرسانی شد.")
                                 } catch (error: Exception) {
                                     snackbarHost.showSnackbar(error.message?.take(160) ?: "به‌روزرسانی لینک انجام نشد.")
@@ -472,19 +513,20 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                         require(imported.size <= 200) { "فهرست رایگان بیشتر از ۲۰۰ سرور دارد." }
-                                        var updated = ProfileStore.append(context, profiles, imported)
-                                        val staleIds = profiles.mapNotNull { it.subscriptionId }
-                                            .filter { it.startsWith("free:") && it !in catalogIds }
-                                            .toSet()
-                                        updated = ProfileStore.removeSubscriptions(context, updated, staleIds)
-                                        Triple(catalog.size, imported.size, updated to failedSources)
+                                        Triple(catalogIds, imported, failedSources)
                                     }
-                                    profiles = result.third.first
+                                    val (catalogIds, imported, failedSources) = result
+                                    val staleIds = profiles.mapNotNull { it.subscriptionId }
+                                        .filter { it.startsWith("free:") && it !in catalogIds }
+                                        .toSet()
+                                    if (imported.isNotEmpty()) profiles = ProfileStore.append(context, profiles, imported)
+                                    profiles = ProfileStore.removeSubscriptions(context, profiles, staleIds)
                                     selectedId = ProfileStore.selectedId(context)
+                                    if (imported.isNotEmpty()) serverGroup = FREE_SERVERS
                                     when {
-                                        result.first == 0 -> snackbarHost.showSnackbar("کانفیگ رایگان هنوز تنظیم نشده است.")
-                                        result.second > 0 -> snackbarHost.showSnackbar("${result.second} کانفیگ رایگان اضافه یا به‌روز شد.")
-                                        result.third.second > 0 -> snackbarHost.showSnackbar("دریافت بعضی اشتراک‌های رایگان انجام نشد.")
+                                        catalogIds.isEmpty() -> snackbarHost.showSnackbar(tr("کانفیگ رایگان هنوز تنظیم نشده است."))
+                                        failedSources > 0 -> snackbarHost.showSnackbar(tr("دریافت بعضی اشتراک‌های رایگان انجام نشد."))
+                                        imported.isNotEmpty() -> snackbarHost.showSnackbar(tr("${imported.size} کانفیگ رایگان اضافه یا به‌روز شد."))
                                         else -> snackbarHost.showSnackbar("کانفیگ رایگانی دریافت نشد.")
                                     }
                                 } catch (error: Exception) {
@@ -503,8 +545,9 @@ class MainActivity : ComponentActivity() {
                         status = status,
                         activeProfile = activeProfile,
                         statusMessage = statusMessage,
-                        sessionStats = sessionStats,
                         subscriptionSources = subscriptionSources,
+                        serverGroup = serverGroup,
+                        onGroupChange = { serverGroup = it },
                         refreshingSubscriptionIds = refreshingSubscriptionIds,
                         loadingFreeConfigs = loadingFreeConfigs,
                         snackbarHost = snackbarHost,
@@ -529,11 +572,12 @@ class MainActivity : ComponentActivity() {
                                 .setOrientationLocked(false)
                             qrLauncher.launch(options)
                         },
-                        onConnect = {
-                            val profile = profiles.firstOrNull { it.id == selectedId }
-                            if (profile == null) {
-                                scope.launch { snackbarHost.showSnackbar("اول یک سرور اضافه کن.") }
-                            } else {
+                        onConnect = { profile ->
+                            if (pendingProfile == null && NoraState.status.value != VpnStatus.CONNECTING &&
+                                NoraState.status.value != VpnStatus.CONNECTED
+                            ) {
+                                selectedId = profile.id
+                                ProfileStore.select(context, profile.id)
                                 if (NoraPreferences.proxyOnly) startVpnService(profile) else requestVpnPermission(profile)
                             }
                         },
@@ -585,8 +629,9 @@ private fun NoraApp(
     status: VpnStatus,
     activeProfile: String?,
     statusMessage: String?,
-    sessionStats: ConnectionSessionStats,
     subscriptionSources: List<SubscriptionSource>,
+    serverGroup: String,
+    onGroupChange: (String) -> Unit,
     refreshingSubscriptionIds: Set<String>,
     loadingFreeConfigs: Boolean,
     snackbarHost: SnackbarHostState,
@@ -597,46 +642,75 @@ private fun NoraApp(
     onUpdateSubscription: (SubscriptionSource, String) -> Unit,
     onLoadFreeConfigs: () -> Unit,
     onScan: () -> Unit,
-    onConnect: () -> Unit,
+    onConnect: (ServerProfile) -> Unit,
     onDisconnect: () -> Unit,
     onMessage: (String) -> Unit
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
-    var showImportDialog by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+    var showImportDialog by rememberSaveable { mutableStateOf(false) }
     var inputValue by remember { mutableStateOf("") }
-    val selectedProfile = profiles.firstOrNull { it.id == selectedId }
-    val context = LocalContext.current
+    var pingGeneration by rememberSaveable { mutableStateOf(0) }
+    var measuring by remember { mutableStateOf(false) }
+    val groupProfiles = remember(profiles, serverGroup) {
+        when (serverGroup) {
+            ALL_SERVERS -> profiles
+            MANUAL_SERVERS -> profiles.filter { it.subscriptionId == null }
+            FREE_SERVERS -> profiles.filter { it.subscriptionId?.startsWith("free:") == true }
+            else -> profiles.filter { it.subscriptionId == serverGroup }
+        }
+    }
+    val selectedProfile = remember(profiles, selectedId) { profiles.firstOrNull { it.id == selectedId } }
+    val currentGroup by rememberUpdatedState(serverGroup)
+    val currentGroupProfiles by rememberUpdatedState(groupProfiles)
+    val currentSelection by rememberUpdatedState(selectedId)
+    val connectProfile by rememberUpdatedState(onConnect)
     val activityEvents = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
-    val pingAllLocations: () -> Unit = {
-        val targets = profiles.toList()
-        ProfileProbeState.pendingIds = ProfileProbeState.pendingIds + targets.map { it.id }
+    fun pingLocations(targets: List<ServerProfile>, connectBest: Boolean) {
+        if (measuring) return
+        if (targets.isEmpty() || status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING) {
+            val message = if (targets.isEmpty()) "در این گروه سروری نیست."
+            else "برای پینگ واقعی، اتصال نورا را موقتاً قطع کن."
+            scope.launch { snackbarHost.showSnackbar(tr(message)) }
+            return
+        }
+        val targetGroup = serverGroup
+        val initialSelection = selectedId
+        val ids = targets.mapTo(hashSetOf()) { it.id }
+        pingGeneration++
+        measuring = true
+        ProfileProbeState.pendingIds = ids
         scope.launch {
+            var message: String? = null
             try {
-                val measured = ProfileProbe.measureAll(targets)
+                val measured = ProfileProbe.measureAll(targets) { batch ->
+                    ProfileProbeState.latencies = ProfileProbeState.latencies + batch
+                    ProfileProbeState.pendingIds = ProfileProbeState.pendingIds - batch.keys
+                }
                 ProfileProbeState.latencies = ProfileProbeState.latencies + measured.latencies
-                measured.message?.let { snackbarHost.showSnackbar(it) }
+                message = measured.message
+                if (connectBest && message == null && targetGroup == currentGroup &&
+                    initialSelection == currentSelection
+                ) {
+                    val best = currentGroupProfiles.asSequence()
+                        .mapNotNull { profile -> measured.latencies[profile.id]?.let { profile to it } }
+                        .minByOrNull { it.second }
+                    if (best != null) connectProfile(best.first)
+                    else message = "هیچ سروری به پینگ پاسخ نداد."
+                }
+            } catch (error: CancellationException) {
+                throw error
             } catch (_: Exception) {
-                snackbarHost.showSnackbar("سنجش واقعی انجام نشد.")
+                message = "سنجش واقعی انجام نشد."
             } finally {
-                ProfileProbeState.pendingIds = ProfileProbeState.pendingIds - targets.map { it.id }.toSet()
+                measuring = false
+                ProfileProbeState.pendingIds = emptySet()
             }
+            message?.let { snackbarHost.showSnackbar(tr(it)) }
         }
     }
-    val pingOneLocation: (ServerProfile) -> Unit = { profile ->
-        ProfileProbeState.pendingIds = ProfileProbeState.pendingIds + profile.id
-        scope.launch {
-            try {
-                val measured = ProfileProbe.measureAll(listOf(profile))
-                ProfileProbeState.latencies = ProfileProbeState.latencies + measured.latencies
-                measured.message?.let { snackbarHost.showSnackbar(it) }
-            } catch (_: Exception) {
-                snackbarHost.showSnackbar("سنجش واقعی انجام نشد.")
-            } finally {
-                ProfileProbeState.pendingIds = ProfileProbeState.pendingIds - profile.id
-            }
-        }
-    }
+    val pingAllLocations = { pingLocations(groupProfiles, connectBest = true) }
+    val pingOneLocation: (ServerProfile) -> Unit = { pingLocations(listOf(it), connectBest = false) }
 
     LaunchedEffect(status, activeProfile, statusMessage) {
         val stateText = when (status) {
@@ -658,7 +732,7 @@ private fun NoraApp(
 
     Scaffold(
         containerColor = NoraBackground,
-        contentWindowInsets = WindowInsets.navigationBars,
+        contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHost) },
         bottomBar = {
             val tabs = listOf(
@@ -669,7 +743,7 @@ private fun NoraApp(
                 Icons.Filled.History to "گزارش"
             )
             NavigationBar(
-                modifier = Modifier.height(72.dp),
+                windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                 containerColor = NoraSurface,
                 contentColor = NoraInk
             ) {
@@ -678,7 +752,7 @@ private fun NoraApp(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
                         icon = { Icon(tab.first, contentDescription = null, modifier = Modifier.size(21.dp)) },
-                        label = { Text(tab.second, fontSize = 10.sp, maxLines = 1, fontWeight = if (selectedTab == index) FontWeight.SemiBold else FontWeight.Normal) },
+                        label = { Text(tab.second, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, fontWeight = if (selectedTab == index) FontWeight.SemiBold else FontWeight.Normal) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = NoraAccent,
                             selectedTextColor = NoraAccent,
@@ -691,22 +765,32 @@ private fun NoraApp(
             }
         }
     ) { padding ->
+        val pageModifier = Modifier.padding(padding).consumeWindowInsets(padding)
         when (selectedTab) {
             0 -> HomeScreen(
-                modifier = Modifier.padding(padding),
+                modifier = pageModifier,
                 profiles = profiles,
-                selectedProfile = selectedProfile,
+                groupProfiles = groupProfiles,
+                selectedProfile = selectedProfile?.takeIf { status == VpnStatus.CONNECTED || it in groupProfiles },
                 status = status,
                 activeProfile = activeProfile,
                 statusMessage = statusMessage,
-                sessionStats = sessionStats,
                 activityEvents = activityEvents,
-                onConnect = onConnect,
+                onConnect = {
+                    when {
+                        groupProfiles.isEmpty() -> onMessage("در این گروه سروری نیست.")
+                        measuring -> Unit
+                        groupProfiles.size == 1 -> onConnect(groupProfiles.first())
+                        selectedProfile != null && selectedProfile in groupProfiles &&
+                            ProfileProbeState.latencies[selectedProfile.id] != null -> onConnect(selectedProfile)
+                        else -> pingAllLocations()
+                    }
+                },
                 onDisconnect = onDisconnect,
                 onOpenServers = { selectedTab = 1 },
-                onSelectProfile = onSelectProfile,
                 onPing = pingOneLocation,
                 onPingAll = pingAllLocations,
+                measuring = measuring,
                 onOpenActivity = { selectedTab = 4 },
                 onOpenImport = {
                     inputValue = ""
@@ -715,9 +799,14 @@ private fun NoraApp(
                 onScan = onScan
             )
             1 -> ServersScreen(
-                modifier = Modifier.padding(padding),
-                profiles = profiles,
+                modifier = pageModifier,
+                profiles = groupProfiles,
+                allProfiles = profiles,
                 subscriptionSources = subscriptionSources,
+                serverGroup = serverGroup,
+                onGroupChange = onGroupChange,
+                pingGeneration = pingGeneration,
+                measuring = measuring,
                 refreshingSubscriptionIds = refreshingSubscriptionIds,
                 loadingFreeConfigs = loadingFreeConfigs,
                 selectedId = selectedId,
@@ -735,14 +824,14 @@ private fun NoraApp(
                 onScan = onScan
             )
             2 -> AccountScreen(
-                modifier = Modifier.padding(padding),
+                modifier = pageModifier,
                 profiles = profiles,
                 selectedProfile = selectedProfile,
                 onOpenServers = { selectedTab = 1 }
             )
-            3 -> SettingsScreen(Modifier.padding(padding))
+            3 -> SettingsScreen(pageModifier)
             else -> ActivityScreen(
-                modifier = Modifier.padding(padding),
+                modifier = pageModifier,
                 events = activityEvents,
                 onClear = { activityEvents.clear() }
             )
@@ -757,7 +846,7 @@ private fun NoraApp(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "لینک تکی، نشانی اشتراک HTTPS یا JSON کانفیگ Xray را وارد کن.",
+                        "لینک، اشتراک HTTPS یا JSON را وارد کن. برای چند اشتراک، هر لینک را در یک خط بگذار.",
                         color = NoraMuted,
                         fontSize = 13.sp
                     )
@@ -817,18 +906,18 @@ private fun NoraApp(
 private fun HomeScreen(
     modifier: Modifier,
     profiles: List<ServerProfile>,
+    groupProfiles: List<ServerProfile>,
     selectedProfile: ServerProfile?,
     status: VpnStatus,
     activeProfile: String?,
     statusMessage: String?,
-    sessionStats: ConnectionSessionStats,
     activityEvents: List<String>,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onOpenServers: () -> Unit,
-    onSelectProfile: (ServerProfile) -> Unit,
     onPing: (ServerProfile) -> Unit,
     onPingAll: () -> Unit,
+    measuring: Boolean,
     onOpenActivity: () -> Unit,
     onOpenImport: () -> Unit,
     onScan: () -> Unit
@@ -838,8 +927,8 @@ private fun HomeScreen(
     } else selectedProfile
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { BrandHeader() }
         item {
@@ -854,6 +943,7 @@ private fun HomeScreen(
                 profile = displayedProfile,
                 latencyMs = displayedProfile?.let { ProfileProbeState.latencies[it.id] },
                 isPinging = displayedProfile?.id?.let { it in ProfileProbeState.pendingIds } ?: false,
+                measuring = measuring,
                 statusMessage = statusMessage,
                 onConnect = onConnect,
                 onDisconnect = onDisconnect,
@@ -883,9 +973,9 @@ private fun HomeScreen(
             }
         }
         item { ConnectionDetailsCard(status, profiles.size, displayedProfile) }
-        item { RecommendedLocationCard(profiles, onSelectProfile, onPingAll) }
+        item { RecommendedLocationCard(groupProfiles, measuring, onPingAll) }
         item { PrivacyNote() }
-        item { ConnectionUsageCard(sessionStats) }
+        item { ConnectionUsageCard() }
         item { ActivityDiagnosticsCard(activityEvents, onOpenActivity) }
     }
 }
@@ -900,18 +990,17 @@ private fun BrandHeader() {
             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(16.dp))
         )
         Spacer(Modifier.width(12.dp))
-        Column {
-            Text("Nora VPN", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = NoraInk)
-            Text("اتصال خصوصی", fontSize = 9.sp, color = NoraMuted, letterSpacing = 0.6.sp)
+        Column(Modifier.weight(1f)) {
+            Text("Nora VPN", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = NoraInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("اتصال خصوصی", fontSize = 9.sp, color = NoraMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { NoraPreferences.setDarkTheme(context, !NoraPreferences.darkTheme) }, contentPadding = PaddingValues(7.dp)) {
+            IconButton(onClick = { NoraPreferences.setDarkTheme(context, !NoraPreferences.darkTheme) }) {
                 Text(if (NoraPreferences.darkTheme) "☼" else "☾", fontSize = 20.sp, color = NoraMuted)
             }
-            TextButton(onClick = {
+            IconButton(onClick = {
                 NoraPreferences.setLanguage(context, if (NoraPreferences.language == "fa") "en" else "fa")
-            }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp)) {
+            }) {
                 Text(if (NoraPreferences.language == "fa") "EN" else "فا", fontSize = 11.sp, color = NoraAccent, fontWeight = FontWeight.Bold)
             }
         }
@@ -924,6 +1013,7 @@ private fun ConnectionCard(
     profile: ServerProfile?,
     latencyMs: Long?,
     isPinging: Boolean,
+    measuring: Boolean,
     statusMessage: String?,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
@@ -937,7 +1027,7 @@ private fun ConnectionCard(
         VpnStatus.CONNECTED -> "متصل"
         VpnStatus.CONNECTING -> "در حال اتصال"
         VpnStatus.ERROR -> "اتصال برقرار نشد"
-        VpnStatus.DISCONNECTED -> "قطع‌شده"
+        VpnStatus.DISCONNECTED -> if (measuring) "در حال سنجش پینگ" else "قطع‌شده"
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -958,12 +1048,12 @@ private fun ConnectionCard(
             Spacer(Modifier.height(4.dp))
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(
-                    modifier = Modifier.size(224.dp).drawBehind {
+                    modifier = Modifier.size(174.dp).drawBehind {
                         val radius = size.minDimension / 2f
-                        listOf(0.94f, 0.78f, 0.62f).forEachIndexed { index, scale ->
+                        repeat(3) { index ->
                             drawCircle(
                                 color = (if (isConnected) NoraGreen else NoraAccent).copy(alpha = 0.16f - index * 0.025f),
-                                radius = radius * scale,
+                                radius = radius * (0.94f - index * 0.16f),
                                 style = Stroke(width = 1.dp.toPx())
                             )
                         }
@@ -976,14 +1066,14 @@ private fun ConnectionCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
-                        modifier = Modifier.size(112.dp)
+                        modifier = Modifier.size(96.dp)
                             .border(2.dp, if (isConnected) NoraGreen else NoraAccent, CircleShape)
                             .clip(CircleShape)
                             .background(if (isConnected) NoraGreen else NoraAccentSoft)
-                            .clickable(enabled = !isConnecting) { if (isConnected) onDisconnect() else onConnect() },
+                            .clickable(enabled = !isConnecting && !measuring) { if (isConnected) onDisconnect() else onConnect() },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isConnecting) CircularProgressIndicator(color = NoraAccent, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
+                        if (isConnecting || measuring) CircularProgressIndicator(color = NoraAccent, strokeWidth = 3.dp, modifier = Modifier.size(34.dp))
                         else Icon(
                             imageVector = Icons.Filled.PowerSettingsNew,
                             contentDescription = null,
@@ -1121,7 +1211,7 @@ private fun profileProtocol(profile: ServerProfile?): String? = runCatching {
 @Composable
 private fun RecommendedLocationCard(
     profiles: List<ServerProfile>,
-    onSelect: (ServerProfile) -> Unit,
+    measuring: Boolean,
     onPingAll: () -> Unit
 ) {
     val fastest = profiles.mapNotNull { profile ->
@@ -1146,12 +1236,12 @@ private fun RecommendedLocationCard(
                     if (fastest != null) Text("پینگ واقعی: ${fastest.second} ms", color = NoraMuted, fontSize = 10.sp)
                 }
                 OutlinedButton(
-                    onClick = { if (fastest == null) onPingAll() else onSelect(fastest.first) },
-                    enabled = profiles.isNotEmpty(),
+                    onClick = onPingAll,
+                    enabled = profiles.isNotEmpty() && !measuring,
                     border = BorderStroke(1.dp, NoraLine),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text(if (fastest == null) "پینگ همه" else "استفاده", color = NoraAccent, fontSize = 11.sp)
+                    Text("پینگ و اتصال", color = NoraAccent, fontSize = 11.sp)
                 }
             }
         }
@@ -1159,7 +1249,8 @@ private fun RecommendedLocationCard(
 }
 
 @Composable
-private fun ConnectionUsageCard(stats: ConnectionSessionStats) {
+private fun ConnectionUsageCard() {
+    val stats by NoraState.sessionStats.collectAsState()
     val downloaded = formatBytes(stats.downloadedBytes)
     val uploaded = formatBytes(stats.uploadedBytes)
     val total = if (stats.downloadedBytes != null && stats.uploadedBytes != null) {
@@ -1304,7 +1395,7 @@ private fun SectionHeading(title: String, subtitle: String) {
 }
 
 @Composable
-private fun EmptyProfilesCard() {
+private fun EmptyProfilesCard(title: String = "هنوز سروری اضافه نکرده‌ای") {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = NoraSurface),
@@ -1317,7 +1408,7 @@ private fun EmptyProfilesCard() {
         ) {
             Text("◇", fontSize = 30.sp, color = NoraAccent)
             Spacer(Modifier.height(8.dp))
-            Text("هنوز سروری اضافه نکرده‌ای", fontWeight = FontWeight.Bold, color = NoraInk)
+            Text(title, fontWeight = FontWeight.Bold, color = NoraInk)
             Text(
                 "با لینک یا QR، اولین پروفایل را وارد کن.",
                 fontSize = 12.sp,
@@ -1365,6 +1456,11 @@ private fun CompactProfileCard(
 private fun ServersScreen(
     modifier: Modifier,
     profiles: List<ServerProfile>,
+    allProfiles: List<ServerProfile>,
+    serverGroup: String,
+    onGroupChange: (String) -> Unit,
+    pingGeneration: Int,
+    measuring: Boolean,
     subscriptionSources: List<SubscriptionSource>,
     refreshingSubscriptionIds: Set<String>,
     loadingFreeConfigs: Boolean,
@@ -1380,21 +1476,40 @@ private fun ServersScreen(
     onScan: () -> Unit
 ) {
     val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
-    var sortMode by remember { mutableStateOf("default") }
+    var query by rememberSaveable(serverGroup) { mutableStateOf("") }
+    var sortMode by rememberSaveable { mutableStateOf("ping") }
+    var showGroups by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val selectedSource = remember(subscriptionSources, serverGroup) { subscriptionSources.firstOrNull { it.id == serverGroup } }
+    val groupTitle = selectedSource?.title ?: when (serverGroup) {
+        MANUAL_SERVERS -> "سرورهای دستی"
+        FREE_SERVERS -> "کانفیگ رایگان"
+        else -> "همهٔ سرورها"
+    }
+    LaunchedEffect(pingGeneration) {
+        if (pingGeneration > 0) sortMode = "ping"
+    }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var editingSource by remember { mutableStateOf<SubscriptionSource?>(null) }
     var editedUrl by remember { mutableStateOf("") }
-    val filtered = profiles.filter { it.name.contains(query.trim(), ignoreCase = true) }
-    val visibleProfiles = when (sortMode) {
-        "ping" -> filtered.sortedWith(compareBy<ServerProfile> { ProfileProbeState.latencies[it.id] ?: Long.MAX_VALUE }.thenBy { it.name.lowercase(Locale.ROOT) })
-        "name" -> filtered.sortedBy { it.name.lowercase(Locale.ROOT) }
-        else -> filtered
+    val filtered = remember(profiles, query) {
+        val search = query.trim()
+        if (search.isEmpty()) profiles else profiles.filter { it.name.contains(search, ignoreCase = true) }
+    }
+    val latencies = if (sortMode == "ping") ProfileProbeState.latencies else emptyMap()
+    val visibleProfiles = remember(filtered, sortMode, latencies) {
+        when (sortMode) {
+            "ping" -> filtered.sortedBy { latencies[it.id] ?: Long.MAX_VALUE }
+            "name" -> filtered.sortedBy { it.name.lowercase(Locale.ROOT) }
+            else -> filtered
+        }
     }
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = modifier.fillMaxSize()
+            .preferredFrameRate(if (listState.isScrollInProgress) FrameRateCategory.High else FrameRateCategory.Default),
+        state = listState,
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { BrandHeader() }
         item {
@@ -1402,6 +1517,47 @@ private fun ServersScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("موقعیت‌ها", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = NoraInk)
                     Text("انتخاب یک موقعیت VPN برای اتصال.", color = NoraMuted, fontSize = 12.sp)
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onOpenImport, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = NoraAccent)) { Text("افزودن لینک") }
+                OutlinedButton(onClick = onScan, modifier = Modifier.weight(1f)) { Text("اسکن QR") }
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = { showGroups = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                border = BorderStroke(1.dp, NoraLine),
+                shape = RoundedCornerShape(13.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("انتخاب اشتراک", fontSize = 10.sp, color = NoraMuted)
+                    Text(groupTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = NoraInk)
+                }
+                Text(profiles.size.toString(), color = NoraMuted)
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
+            }
+        }
+        selectedSource?.let { source ->
+            item(key = "subscription-actions") {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val refreshing = source.id in refreshingSubscriptionIds
+                    OutlinedButton(
+                        onClick = { onRefreshSubscription(source) },
+                        enabled = !refreshing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (refreshing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text("به‌روزرسانی", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { editedUrl = source.url; editingSource = source },
+                        enabled = !refreshing,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("ویرایش لینک", fontSize = 11.sp) }
                 }
             }
         }
@@ -1446,46 +1602,17 @@ private fun ServersScreen(
                 }
             }
         }
-        if (subscriptionSources.isNotEmpty()) {
-            item {
-                SettingsGroup(title = "اشتراک‌ها", subtitle = "برای دریافت سرورهای تازه، اشتراک را به‌روزرسانی کن.") {
-                    subscriptionSources.forEach { source ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(source.title, color = NoraInk, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("نشانی ذخیره‌شده روی این دستگاه", color = NoraMuted, fontSize = 9.sp)
-                            }
-                            TextButton(
-                                onClick = { onRefreshSubscription(source) },
-                                enabled = source.id !in refreshingSubscriptionIds,
-                                contentPadding = PaddingValues(horizontal = 7.dp)
-                            ) {
-                                if (source.id in refreshingSubscriptionIds) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = NoraAccent)
-                                else Text("به‌روزرسانی", fontSize = 10.sp, color = NoraAccent)
-                            }
-                            TextButton(
-                                onClick = { editedUrl = source.url; editingSource = source },
-                                contentPadding = PaddingValues(horizontal = 5.dp)
-                            ) { Text("ویرایش لینک", fontSize = 10.sp, color = NoraMuted) }
-                        }
-                    }
-                }
-            }
-        }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onPingAll,
-                    enabled = profiles.isNotEmpty() && ProfileProbeState.pendingIds.isEmpty(),
+                    enabled = profiles.isNotEmpty() && !measuring,
                     modifier = Modifier.weight(1f).height(46.dp),
                     shape = RoundedCornerShape(15.dp),
                     border = BorderStroke(1.dp, NoraLine)
                 ) {
-                    if (ProfileProbeState.pendingIds.isNotEmpty()) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text("پینگ همهٔ موقعیت‌ها", color = NoraInk, fontWeight = FontWeight.Medium, fontSize = 10.sp)
+                    if (measuring) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("پینگ و اتصال", color = NoraInk, fontWeight = FontWeight.Medium, fontSize = 10.sp)
                 }
                 Box(Modifier.weight(1f)) {
                     OutlinedButton(
@@ -1527,21 +1654,8 @@ private fun ServersScreen(
                 }
             }
         }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = NoraAccentSoft), shape = RoundedCornerShape(14.dp)) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("⊕", color = NoraAccent, fontSize = 20.sp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("موقعیت پیشنهادی", color = NoraInk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("بر اساس کمترین تأخیر پروکسی اندازه‌گیری‌شده", color = NoraMuted, fontSize = 10.sp)
-                    }
-                    TextButton(onClick = onPingAll, enabled = profiles.isNotEmpty()) { Text("بررسی", color = NoraAccent, fontSize = 10.sp) }
-                }
-            }
-        }
         if (profiles.isEmpty()) {
-            item { EmptyProfilesCard() }
+            item { EmptyProfilesCard(if (serverGroup == ALL_SERVERS) "هنوز سروری اضافه نکرده‌ای" else "در این گروه سروری نیست.") }
         } else if (visibleProfiles.isEmpty()) {
             item { SettingsCard("نتیجه‌ای نیست", "عبارت جستجو را تغییر بده.") }
         } else {
@@ -1550,6 +1664,7 @@ private fun ServersScreen(
                     profile = profile,
                     selected = profile.id == selectedId,
                     latencyMs = ProfileProbeState.latencies[profile.id],
+                    hasPingResult = ProfileProbeState.latencies.containsKey(profile.id),
                     isPinging = profile.id in ProfileProbeState.pendingIds,
                     onClick = { onSelect(profile) },
                     onRemove = { onRemove(profile) },
@@ -1557,12 +1672,19 @@ private fun ServersScreen(
                 )
             }
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onOpenImport, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = NoraAccent)) { Text("افزودن لینک") }
-                OutlinedButton(onClick = onScan, modifier = Modifier.weight(1f)) { Text("اسکن QR") }
+    }
+    if (showGroups) {
+        SubscriptionPicker(
+            sources = subscriptionSources,
+            profiles = allProfiles,
+            selectedGroup = serverGroup,
+            onDismiss = { showGroups = false },
+            onChoose = {
+                onGroupChange(it)
+                showGroups = false
+                listState.requestScrollToItem(0)
             }
-        }
+        )
     }
     editingSource?.let { source ->
         AlertDialog(
@@ -1610,10 +1732,65 @@ private fun ServersScreen(
 }
 
 @Composable
+private fun SubscriptionPicker(
+    sources: List<SubscriptionSource>,
+    profiles: List<ServerProfile>,
+    selectedGroup: String,
+    onDismiss: () -> Unit,
+    onChoose: (String) -> Unit
+) {
+    val groups = remember(sources) {
+        listOf(
+            ALL_SERVERS to "همهٔ سرورها",
+            MANUAL_SERVERS to "سرورهای دستی",
+            FREE_SERVERS to "کانفیگ رایگان"
+        ) + sources.mapIndexed { index, source -> source.id to "${index + 1}. ${source.title}" }
+    }
+    val counts = remember(profiles) { profiles.groupingBy { it.subscriptionId }.eachCount() }
+    val freeCount = remember(counts) {
+        counts.entries.sumOf { (id, count) -> if (id?.startsWith("free:") == true) count else 0 }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("انتخاب اشتراک", fontWeight = FontWeight.Bold) },
+        text = {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                items(groups, key = { it.first }) { (id, label) ->
+                    val selected = id == selectedGroup
+                    val count = when (id) {
+                        ALL_SERVERS -> profiles.size
+                        MANUAL_SERVERS -> counts[null] ?: 0
+                        FREE_SERVERS -> freeCount
+                        else -> counts[id] ?: 0
+                    }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) NoraAccentSoft else Color.Transparent)
+                            .clickable(onClick = { onChoose(id) })
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(label, Modifier.weight(1f), color = NoraInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(count.toString(), color = NoraMuted, fontSize = 12.sp)
+                        if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = NoraAccent, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("انصراف") } },
+        containerColor = NoraSurface
+    )
+}
+
+@Composable
 private fun ProfileRow(
     profile: ServerProfile,
     selected: Boolean,
     latencyMs: Long?,
+    hasPingResult: Boolean,
     isPinging: Boolean,
     onClick: () -> Unit,
     onRemove: () -> Unit,
@@ -1630,7 +1807,7 @@ private fun ProfileRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(NoraSurfaceRaised), contentAlignment = Alignment.Center) {
-                Text(countryFlag(profile.name), fontSize = 20.sp)
+                Text(remember(profile.name) { countryFlag(profile.name) }, fontSize = 20.sp)
             }
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1641,7 +1818,7 @@ private fun ProfileRow(
                 when {
                     isPinging -> "…"
                     latencyMs != null -> "$latencyMs ms"
-                    ProfileProbeState.latencies.containsKey(profile.id) -> "Timeout"
+                    hasPingResult -> "بدون پاسخ"
                     else -> "– ms"
                 },
                 color = NoraMuted,
@@ -1792,9 +1969,12 @@ private fun SettingsScreen(modifier: Modifier) {
     var fragmentLengthText by remember { mutableStateOf(NoraPreferences.fragmentLength) }
     var fragmentDelayText by remember { mutableStateOf(NoraPreferences.fragmentDelay) }
     var accentMenuExpanded by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 24.dp),
+        modifier = modifier.fillMaxSize()
+            .preferredFrameRate(if (listState.isScrollInProgress) FrameRateCategory.High else FrameRateCategory.Default),
+        state = listState,
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         item { BrandHeader() }

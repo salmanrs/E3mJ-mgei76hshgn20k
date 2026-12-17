@@ -57,8 +57,15 @@ object ProfileStore {
         groups.forEach { (subscriptionId, replacement) ->
             val firstIndex = combined.indexOfFirst { it.subscriptionId == subscriptionId }
                 .takeIf { it >= 0 } ?: combined.size
+            val previousIds = combined.asSequence()
+                .filter { it.subscriptionId == subscriptionId }
+                .groupBy({ it.outboundJson }, { it.id })
+                .mapValues { (_, ids) -> ArrayDeque(ids) }
+            val retained = replacement.map { profile ->
+                previousIds[profile.outboundJson]?.removeFirstOrNull()?.let { profile.copy(id = it) } ?: profile
+            }
             combined.removeAll { it.subscriptionId == subscriptionId }
-            combined.addAll(firstIndex.coerceAtMost(combined.size), replacement)
+            combined.addAll(firstIndex.coerceAtMost(combined.size), retained)
         }
         combined.addAll(added.filter { it.subscriptionId == null })
         persist(context, combined)
