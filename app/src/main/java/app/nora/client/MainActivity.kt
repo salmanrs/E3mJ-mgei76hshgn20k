@@ -1250,7 +1250,7 @@ private fun RecommendedLocationCard(
 
 @Composable
 private fun ConnectionUsageCard() {
-    val stats by NoraState.sessionStats.collectAsState()
+    val stats = NoraState.sessionStats.collectAsState().value
     val downloaded = formatBytes(stats.downloadedBytes)
     val uploaded = formatBytes(stats.uploadedBytes)
     val total = if (stats.downloadedBytes != null && stats.uploadedBytes != null) {
