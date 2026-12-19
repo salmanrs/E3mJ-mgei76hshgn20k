@@ -65,9 +65,8 @@ object ProfileImporter {
             legacyNames[outbound.optString("tag")] = name
         }
         require(outbounds.length() > 0) { "در این ورودی، سرور قابل استفاده‌ای پیدا نشد." }
-        require(outbounds.length() <= 300) { "یک ورودی نمی‌تواند بیشتر از ۳۰۰ سرور داشته باشد." }
 
-        val fallbackName = readLinkName(source)
+        val fallbackName = if (!isSubscription && !source.contains('\n') && !source.startsWith("{")) readLinkName(source) else null
         val subscriptionId = subscriptionIdOverride ?: if (isSubscription) {
             "subscription-" + UUID.nameUUIDFromBytes(source.toByteArray(Charsets.UTF_8)).toString().take(16)
         } else null
@@ -103,6 +102,30 @@ object ProfileImporter {
         }.ifEmpty {
             throw IllegalArgumentException("در این ورودی، سرور قابل استفاده‌ای پیدا نشد.")
         }
+    }
+
+    fun singleConfig(profile: ServerProfile): String {
+        val outbound = JSONObject(profile.outboundJson).put("tag", profile.name)
+        val config = JSONObject().put("outbounds", JSONArray().put(outbound)).toString()
+        val request = JSONObject()
+            .put("apiVersion", 3)
+            .put("method", "convertXrayJsonToShareLinks")
+            .put("payload", JSONObject().put("xrayJson", config))
+        val link = runCatching {
+            JSONObject(LibXray.invoke(request.toString())).optJSONObject("data")
+                ?.optString("links")?.trim()
+        }.getOrNull()
+        return link?.takeIf { it.isNotBlank() && !it.contains('\n') && it.contains("://") } ?: config
+    }
+
+    fun edit(profile: ServerProfile, name: String, input: String, original: String): ServerProfile {
+        val text = input.trim()
+        require(name.isNotBlank() && text.isNotEmpty())
+        // A rename must not round-trip the outbound through a possibly lossy share URI.
+        if (text == original) return profile.copy(name = name.trim())
+        require(!text.startsWith("https://", true) && !text.startsWith("http://", true))
+        val updated = parse(text).single()
+        return profile.copy(name = name.trim(), outboundJson = updated.outboundJson)
     }
 
     private fun normalizeSubscriptionText(content: String): String {

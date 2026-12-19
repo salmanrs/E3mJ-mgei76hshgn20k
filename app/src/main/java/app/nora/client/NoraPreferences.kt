@@ -80,9 +80,11 @@ object NoraPreferences {
         prefs(context).edit().putString("split_mode", value).apply()
     }
 
-    fun setSplitPackages(context: Context, value: Set<String>) {
-        splitPackages = value.toSet()
-        prefs(context).edit().putStringSet("split_packages", splitPackages).apply()
+    fun toggleSplitPackage(context: Context, packageName: String) {
+        val saved = splitPackages
+        val next = if (packageName in saved) saved - packageName else saved + packageName
+        prefs(context).edit().putStringSet("split_packages", next.toSet()).apply()
+        splitPackages = next
     }
 
     fun setSocksPort(context: Context, value: Int) {

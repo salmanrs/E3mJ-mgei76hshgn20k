@@ -71,7 +71,7 @@ object ProfileStore {
         persist(context, combined)
         if (selected.isNullOrBlank() || combined.none { it.id == selected }) {
             val replacedSelected = current.firstOrNull { it.id == selected }?.subscriptionId
-                ?.let { subscriptionId -> groups[subscriptionId]?.firstOrNull()?.id }
+                ?.let { subscriptionId -> combined.firstOrNull { it.subscriptionId == subscriptionId }?.id }
             select(context, replacedSelected ?: combined.firstOrNull()?.id)
         }
         return combined
@@ -88,10 +88,19 @@ object ProfileStore {
         return remaining
     }
 
-    fun remove(context: Context, current: List<ServerProfile>, id: String): List<ServerProfile> {
-        val remaining = current.filterNot { it.id == id }
+    fun replace(context: Context, current: List<ServerProfile>, original: ServerProfile, updated: ServerProfile): List<ServerProfile> {
+        require(original.id == updated.id && original.subscriptionId == updated.subscriptionId)
+        require(original in current)
+        val replacement = current.map { if (it.id == original.id) updated else it }
+        persist(context, replacement)
+        return replacement
+    }
+
+    fun remove(context: Context, current: List<ServerProfile>, ids: Set<String>): List<ServerProfile> {
+        val remaining = current.filterNot { it.id in ids }
+        if (remaining.size == current.size) return current
         persist(context, remaining)
-        if (selectedId(context) == id) {
+        if (selectedId(context) in ids) {
             select(context, remaining.firstOrNull()?.id)
         }
         return remaining

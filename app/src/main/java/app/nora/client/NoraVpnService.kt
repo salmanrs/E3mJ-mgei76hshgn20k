@@ -95,14 +95,20 @@ class NoraVpnService : VpnService() {
                     .addRoute("::", 0)
                     .addDnsServer("1.1.1.1")
 
-                when (splitMode) {
-                    "include" -> {
-                        if (splitPackages.isEmpty()) {
-                            throw IllegalStateException(serviceText("برای تونل فقط برنامه‌های انتخاب‌شده، دست‌کم یک برنامه انتخاب کن.", "Choose at least one app for the selected-apps tunnel."))
+                if (splitMode == "include" || splitMode == "exclude") {
+                    var applied = 0
+                    for (packageName in splitPackages) {
+                        try {
+                            if (splitMode == "include") builder.addAllowedApplication(packageName)
+                            else builder.addDisallowedApplication(packageName)
+                            applied++
+                        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                            // Keep the choice in preferences for when the app is installed again.
                         }
-                        splitPackages.forEach { packageName -> builder.addAllowedApplication(packageName) }
                     }
-                    "exclude" -> splitPackages.forEach { packageName -> builder.addDisallowedApplication(packageName) }
+                    if (splitMode == "include" && applied == 0) {
+                        throw IllegalStateException(serviceText("برای تونل فقط برنامه‌های انتخاب‌شده، دست‌کم یک برنامه انتخاب کن.", "Choose at least one installed app for the selected-apps tunnel."))
+                    }
                 }
 
                 tunnel = builder.establish()

@@ -18,9 +18,8 @@ data class ProfileProbeOutcome(
 
 object ProfileProbe {
     private const val BATCH_SIZE = 5
-    private const val TIMEOUT_SECONDS = 7
+    private const val TIMEOUT_SECONDS = 12
     private const val PRIMARY_URL = "https://www.gstatic.com/generate_204"
-    private const val FALLBACK_URL = "https://www.google.com/generate_204"
     private val probeLock = Mutex()
 
     suspend fun measureAll(
@@ -41,28 +40,19 @@ object ProfileProbe {
             }
             if (state.optJSONObject("data")?.optBoolean("running") == true) {
                 return@withContext ProfileProbeOutcome(
-                    profiles.associate { it.id to null },
+                    emptyMap(),
                     "برای پینگ واقعی، اتصال نورا را موقتاً قطع کن."
                 )
             }
 
             val results = linkedMapOf<String, Long?>()
             for (batch in profiles.chunked(BATCH_SIZE)) {
-                val primary = runBatch(batch, PRIMARY_URL)
-                results.putAll(primary.latencies)
-                if (primary.message != null) {
-                    return@withContext ProfileProbeOutcome(results, primary.message)
+                val outcome = runBatch(batch, PRIMARY_URL)
+                if (outcome.message != null) {
+                    return@withContext ProfileProbeOutcome(results, outcome.message)
                 }
-
-                val failedProfiles = batch.filter { primary.latencies[it.id] == null }
-                if (failedProfiles.isNotEmpty()) {
-                    val fallback = runBatch(failedProfiles, FALLBACK_URL)
-                    results.putAll(fallback.latencies)
-                    if (fallback.message != null) {
-                        return@withContext ProfileProbeOutcome(results, fallback.message)
-                    }
-                }
-                val chunk = batch.associate { it.id to results[it.id] }
+                val chunk = outcome.latencies
+                results.putAll(chunk)
                 withContext(Dispatchers.Main.immediate) { onBatch(chunk) }
             }
             ProfileProbeOutcome(results)
@@ -88,29 +78,29 @@ object ProfileProbe {
             method = "pingBatch",
             payload = JSONObject()
                 .put("configs", configs)
+                .put("warm", true)
                 .put("timeout", TIMEOUT_SECONDS)
                 .put("url", url)
         )
         if (!response.optBoolean("success")) {
-            val error = response.optString("error").takeIf { it.isNotBlank() }
-            return ProfileProbeOutcome(
-                profiles.associate { it.id to null },
-                error?.let { "سنجش واقعی انجام نشد: $it" } ?: "سنجش واقعی انجام نشد."
-            )
+            return ProfileProbeOutcome(emptyMap(), "سنجش واقعی انجام نشد.")
         }
 
         val measured = response.optJSONObject("data")?.optJSONArray("results")
             ?: return ProfileProbeOutcome(
-                profiles.associate { it.id to null },
+                emptyMap(),
                 "پاسخ سنجش تأخیر از Xray قابل خواندن نبود."
             )
 
+        // An unavailable core or a malformed response must never mark a whole group for deletion.
+        val invalid = ProfileProbeOutcome(emptyMap(), "پاسخ سنجش تأخیر از Xray قابل خواندن نبود.")
+        if (measured.length() != profiles.size) return invalid
         val latencies = profiles.mapIndexed { index, profile ->
-            val item = measured.optJSONObject(index)
-            val latency = if (item != null && item.optBoolean("success")) {
-                item.optLong("delay", -1L).takeIf { it >= 0L }
-            } else null
-            profile.id to latency
+            val item = measured.optJSONObject(index) ?: return invalid
+            val success = item.opt("success") as? Boolean ?: return invalid
+            val delay = (item.opt("delay") as? Number)?.toLong() ?: return invalid
+            if (success && delay < 0L) return invalid
+            profile.id to if (success) delay else null
         }.toMap()
         return ProfileProbeOutcome(latencies)
     }
@@ -127,4 +117,12 @@ object ProfileProbe {
 object ProfileProbeState {
     var latencies by mutableStateOf<Map<String, Long?>>(emptyMap())
     var pendingIds by mutableStateOf<Set<String>>(emptySet())
+
+    fun failedIds(profiles: List<ServerProfile>): Set<String> {
+        val results = latencies
+        val pending = pendingIds
+        return profiles.mapNotNullTo(mutableSetOf()) { profile ->
+            profile.id.takeIf { it !in pending && it in results && results[it] == null }
+        }
+    }
 }
