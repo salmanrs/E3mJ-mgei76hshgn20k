@@ -1,0 +1,35 @@
+name: Sync Nora free configs
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */6 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nora-public-list
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch public profiles
+        id: fetch
+        env:
+          NORA_FREE_SUBSCRIPTION_URL: ${{ secrets.NORA_FREE_SUBSCRIPTION_URL }}
+        run: python3 scripts/sync_free.py
+      - name: Publish only the public list and catalog
+        if: steps.fetch.outputs.ready == 'true'
+        run: |
+          git add -- config/free-configs.json config/free.txt
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh public Nora configurations [skip ci]"
+          git push origin HEAD:main
