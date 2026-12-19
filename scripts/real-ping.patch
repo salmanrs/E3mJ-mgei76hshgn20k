@@ -1,0 +1,140 @@
+--- a/xray/ping_batch.go
++++ b/xray/ping_batch.go
+@@ -11,7 +11,6 @@
+ 	"net/url"
+ 	"strings"
+ 	"sync"
+-	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/xtls/libxray/nodep"
+@@ -54,7 +53,7 @@
+ 	return pingBatch(items, timeout, targetURL, false)
+ }
+ 
+-// PingBatchWarm times the second of two HEAD requests on one connection.
++// PingBatchWarm reports the faster successful GET over a reusable connection.
+ func PingBatchWarm(
+ 	items []PingBatchItem,
+ 	timeout int,
+@@ -376,9 +375,11 @@
+ 	warm bool,
+ ) PingBatchResult {
+ 	httpTimeout := time.Second * time.Duration(timeout)
+-	var dialed atomic.Bool
++	probeCtx, cancel := context.WithTimeout(context.Background(), httpTimeout)
++	defer cancel()
+ 	transport := &http.Transport{
+-		DisableKeepAlives: !warm,
++		DisableKeepAlives:   !warm,
++		TLSHandshakeTimeout: 6 * time.Second,
+ 		DialContext: func(
+ 			ctx context.Context,
+ 			network string,
+@@ -387,8 +388,8 @@
+ 			if network != "tcp" && network != "tcp4" && network != "tcp6" {
+ 				return nil, fmt.Errorf("unsupported ping network %q", network)
+ 			}
+-			if warm && dialed.Swap(true) {
+-				return nil, errors.New("warm ping requires a kept-alive connection")
++			if warm {
++				ctx = probeCtx
+ 			}
+ 			destination, err := xrayNet.ParseDestination("tcp:" + address)
+ 			if err != nil {
+@@ -400,7 +401,7 @@
+ 	}
+ 	defer transport.CloseIdleConnections()
+ 	if warm {
+-		return probeWarm(transport, httpTimeout, targetURL)
++		return probeWarm(probeCtx, transport, targetURL)
+ 	}
+ 
+ 	client := &http.Client{
+@@ -415,46 +416,46 @@
+ 	return result
+ }
+ 
+-// probeWarm sends both requests through the transport, so a redirect is the
+-// answer. The transport dials once, so the second request cannot open a new
+-// connection.
+-func probeWarm(
+-	transport http.RoundTripper,
+-	timeout time.Duration,
+-	targetURL string,
+-) PingBatchResult {
+-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+-	defer cancel()
+-
+-	if result := timeHead(ctx, transport, targetURL); !result.Success {
+-		return result
+-	}
+-	return timeHead(ctx, transport, targetURL)
+-}
+-
+-func timeHead(
+-	ctx context.Context,
+-	transport http.RoundTripper,
+-	targetURL string,
+-) PingBatchResult {
+-	request, err := http.NewRequestWithContext(ctx, http.MethodHead, targetURL, nil)
+-	if err != nil {
+-		return failedPingBatchResult(nodep.PingDelayError, err)
+-	}
+-	if user := request.URL.User; user != nil {
+-		password, _ := user.Password()
+-		request.SetBasicAuth(user.Username(), password)
+-	}
+-	start := time.Now()
+-	response, err := transport.RoundTrip(request)
+-	if err != nil {
+-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+-			return failedPingBatchResult(nodep.PingDelayTimeout, err)
+-		}
+-		return failedPingBatchResult(nodep.PingDelayError, err)
+-	}
+-	response.Body.Close()
+-	return PingBatchResult{Success: true, Delay: time.Since(start).Milliseconds()}
++// Nora uses the same sampling rule as v2rayNG Real Ping. Each outbound
++// owns its transport and shares the same deadline across both samples.
++func probeWarm(ctx context.Context, tr http.RoundTripper, targetURL string) PingBatchResult {
++	client := &http.Client{Transport: tr}
++	best := PingBatchResult{}
++	lastErr := errors.New("no successful response")
++	for attempt := 0; attempt < 2 && ctx.Err() == nil; attempt++ {
++		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
++		if err != nil {
++			return failedPingBatchResult(nodep.PingDelayError, err)
++		}
++		start := time.Now()
++		resp, err := client.Do(req)
++		if err != nil {
++			lastErr = err
++			continue
++		}
++		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
++			resp.Body.Close()
++			lastErr = fmt.Errorf("unexpected probe status %d", resp.StatusCode)
++			continue
++		}
++		_, err = io.Copy(io.Discard, resp.Body)
++		resp.Body.Close()
++		if err != nil {
++			lastErr = err
++			continue
++		}
++		ms := time.Since(start).Milliseconds()
++		if !best.Success || ms < best.Delay {
++			best = PingBatchResult{Success: true, Delay: ms}
++		}
++	}
++	if best.Success {
++		return best
++	}
++	if ctx.Err() != nil {
++		return failedPingBatchResult(nodep.PingDelayTimeout, ctx.Err())
++	}
++	return failedPingBatchResult(nodep.PingDelayError, lastErr)
+ }
+ 
+ func failedPingBatchResult(delay int64, err error) PingBatchResult {

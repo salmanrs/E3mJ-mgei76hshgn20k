@@ -13,6 +13,9 @@ fi
 
 git -C "$LIB_DIR" fetch --depth 1 origin "$LIBXRAY_COMMIT"
 git -C "$LIB_DIR" checkout --detach "$LIBXRAY_COMMIT"
+if ! git -C "$LIB_DIR" apply --reverse --check "$ROOT/scripts/real-ping.patch" 2>/dev/null; then
+  git -C "$LIB_DIR" apply "$ROOT/scripts/real-ping.patch"
+fi
 
 (
   cd "$LIB_DIR"

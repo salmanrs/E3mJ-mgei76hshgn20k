@@ -19,11 +19,19 @@ if (-not (Test-Path (Join-Path $LibXrayDir ".git"))) {
 }
 git -C $LibXrayDir fetch --depth 1 origin $LibXrayCommit
 git -C $LibXrayDir checkout --detach $LibXrayCommit
+if ($LASTEXITCODE -ne 0) { throw "Could not check out the pinned libXray commit." }
+$PingPatch = Join-Path $PSScriptRoot "real-ping.patch"
+git -C $LibXrayDir apply --reverse --check $PingPatch 2>$null
+if ($LASTEXITCODE -ne 0) {
+    git -C $LibXrayDir apply $PingPatch
+    if ($LASTEXITCODE -ne 0) { throw "Could not apply the real ping patch." }
+}
 
 $env:LIBXRAY_ANDROID_API = "28"
 Push-Location $LibXrayDir
 try {
     python build\main.py android
+    if ($LASTEXITCODE -ne 0) { throw "libXray Android build failed." }
 }
 finally {
     Pop-Location
