@@ -20,6 +20,8 @@ object NoraPreferences {
         private set
     var splitPackages by mutableStateOf<Set<String>>(emptySet())
         private set
+    var directCountries by mutableStateOf<Set<String>>(emptySet())
+        private set
     var socksPort by mutableStateOf(10808)
         private set
     var muxEnabled by mutableStateOf(false)
@@ -43,6 +45,7 @@ object NoraPreferences {
         proxyOnly = prefs.getBoolean("proxy_only", false)
         splitMode = prefs.getString("split_mode", "all") ?: "all"
         splitPackages = prefs.getStringSet("split_packages", emptySet())?.toSet().orEmpty()
+        directCountries = prefs.getStringSet("direct_countries", emptySet())?.toSet().orEmpty()
         socksPort = prefs.getInt("socks_port", 10808).coerceIn(1024, 65535)
         muxEnabled = prefs.getBoolean("mux_enabled", false)
         muxConcurrency = prefs.getInt("mux_concurrency", 8).coerceIn(1, 64)
@@ -85,6 +88,12 @@ object NoraPreferences {
         val next = if (packageName in saved) saved - packageName else saved + packageName
         prefs(context).edit().putStringSet("split_packages", next.toSet()).apply()
         splitPackages = next
+    }
+
+    internal fun setDirectCountry(context: Context, country: DirectCountry, enabled: Boolean) {
+        val next = if (enabled) directCountries + country.code else directCountries - country.code
+        prefs(context).edit().putStringSet("direct_countries", next).apply()
+        directCountries = next
     }
 
     fun setSocksPort(context: Context, value: Int) {

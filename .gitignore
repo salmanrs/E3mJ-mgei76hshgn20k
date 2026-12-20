@@ -7,3 +7,6 @@ app/libs/libXray.aar
 .build/
 *.iml
 captures/
+/app/src/main/jniLibs/*/libnora_*.so
+/app/libs/hiddify-core.aar
+/.kotlin/

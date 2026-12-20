@@ -424,6 +424,20 @@ class MainActivity : ComponentActivity() {
                     val snackbarHost = remember { SnackbarHostState() }
                     val scope = rememberCoroutineScope()
 
+                    var coreChoices by remember { mutableStateOf<List<PendingCoreImport>>(emptyList()) }
+                    fun applyImport(choice: PendingCoreImport) {
+                        val imported = choice.profiles
+                        val addedSources = choice.sources
+                        profiles = ProfileStore.append(context, profiles, imported)
+                        subscriptionSources = SubscriptionStore.merge(subscriptionSources, addedSources)
+                        SubscriptionStore.save(context, subscriptionSources)
+                        selectedId = ProfileStore.selectedId(context)
+                        serverGroup = addedSources.firstOrNull()?.id ?: MANUAL_SERVERS
+                        coreChoices = emptyList()
+                        val message = if (imported.size == 1) "سرور اضافه شد." else imported.size.toString() + " سرور اضافه شد."
+                        scope.launch { snackbarHost.showSnackbar(tr(message)) }
+                    }
+
                     val importHandler: (String) -> Unit = { raw ->
                         scope.launch {
                             try {
@@ -431,35 +445,36 @@ class MainActivity : ComponentActivity() {
                                 val subscriptionLinks = lines.size > 1 && lines.all { it.startsWith("https://", true) }
                                 val inputs = if (subscriptionLinks) lines else listOf(raw.trim())
                                 val knownSources = subscriptionSources.associateBy { it.url }
-                                val results = withContext(Dispatchers.IO) {
-                                    inputs.map { input ->
+                                val choices = withContext(Dispatchers.IO) {
+                                    val imported = inputs.map { input ->
                                         input to runCatching { ProfileImporter.parse(input, knownSources[input]?.id) }
                                     }
-                                }
-                                val imported = results.flatMap { (_, result) -> result.getOrDefault(emptyList()) }
-                                if (imported.isEmpty()) throw results.first().second.exceptionOrNull()
-                                    ?: IllegalArgumentException("واردکردن کانفیگ انجام نشد.")
-                                val sources = results.mapNotNull { (input, result) ->
-                                    if (input.startsWith("https://", true)) {
-                                        result.getOrNull()?.firstOrNull()?.subscriptionId?.let { id ->
-                                            knownSources[input] ?: SubscriptionSource(id, subscriptionTitle(input), input)
+                                    val total = imported.sumOf { (_, result) -> result.getOrNull()?.size ?: 0 }
+                                    if (total == 0) throw imported.first().second.exceptionOrNull()
+                                        ?: IllegalArgumentException("واردکردن کانفیگ انجام نشد.")
+                                    ProfileCore.entries.filter { CoreProcess.available(context, it) }.mapNotNull { core ->
+                                        val matches = imported.mapNotNull { (input, result) ->
+                                            val list = result.getOrNull().orEmpty().mapNotNull { ProfileFormats.convert(it, core) }
+                                            if (list.isEmpty()) null else input to list
                                         }
-                                    } else {
-                                        null
+                                        val profiles = matches.flatMap { it.second }
+                                        if (profiles.isEmpty()) return@mapNotNull null
+                                        val sources = matches.mapNotNull source@ { (input, list) ->
+                                            if (!input.startsWith("https://", true)) return@source null
+                                            val id = list.first().subscriptionId ?: return@source null
+                                            val source = knownSources[input] ?: SubscriptionSource(id, subscriptionTitle(input), input)
+                                            source.copy(coreId = core.id)
+                                        }
+                                        PendingCoreImport(core, profiles, sources, total)
                                     }
                                 }
-                                if (sources.isNotEmpty()) {
-                                    subscriptionSources = SubscriptionStore.merge(subscriptionSources, sources)
-                                    SubscriptionStore.save(context, subscriptionSources)
-                                }
-                                profiles = ProfileStore.append(context, profiles, imported)
-                                selectedId = ProfileStore.selectedId(context)
-                                serverGroup = sources.firstOrNull()?.id ?: MANUAL_SERVERS
-                                val message = if (results.any { it.second.isFailure }) "بعضی اشتراک‌ها وارد نشدند."
-                                else
-                                    if (imported.size == 1) "سرور اضافه شد."
-                                    else imported.size.toString() + " سرور اضافه شد."
-                                snackbarHost.showSnackbar(tr(message))
+                                if (choices.isEmpty()) error(profileLabel(
+                                    "هستهٔ سازگار با این ورودی در این نسخهٔ برنامه موجود نیست.",
+                                    "No compatible core for this input is installed in this build."
+                                ))
+                                if (choices.size == 1 && !inputs.any { it.startsWith("https://", true) } &&
+                                    choices.single().profiles.size == choices.single().total
+                                ) applyImport(choices.single()) else coreChoices = choices
                             } catch (error: CancellationException) {
                                 throw error
                             } catch (error: Exception) {
@@ -475,7 +490,7 @@ class MainActivity : ComponentActivity() {
                             scope.launch {
                                 try {
                                     val imported = withContext(Dispatchers.IO) {
-                                        ProfileImporter.parse(source.url, source.id)
+                                        ProfileImporter.parseForCore(source.url, source.id, source.coreId)
                                     }
                                     profiles = ProfileStore.append(context, profiles, imported)
                                     selectedId = ProfileStore.selectedId(context)
@@ -498,7 +513,7 @@ class MainActivity : ComponentActivity() {
                                         tr("این اشتراک قبلاً اضافه شده است.")
                                     }
                                     val imported = withContext(Dispatchers.IO) {
-                                        ProfileImporter.parse(updatedUrl, source.id)
+                                        ProfileImporter.parseForCore(updatedUrl, source.id, source.coreId)
                                     }
                                     profiles = ProfileStore.append(context, profiles, imported)
                                     selectedId = ProfileStore.selectedId(context)
@@ -559,6 +574,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     scannedLinkHandler = importHandler
+                    if (coreChoices.isNotEmpty()) {
+                        CoreImportDialog(coreChoices, onChoose = ::applyImport, onDismiss = { coreChoices = emptyList() })
+                    }
 
                     NoraApp(
                         profiles = profiles,
@@ -593,6 +611,10 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onImport = importHandler,
+                        onAddManual = { profile ->
+                            val core = ProfileCore.forOutbound(org.json.JSONObject(profile.outboundJson))
+                            applyImport(PendingCoreImport(core, listOf(profile), emptyList(), 1))
+                        },
                         onRefreshSubscription = refreshSubscription,
                         onUpdateSubscription = updateSubscription,
                         onLoadFreeConfigs = loadFreeConfigs,
@@ -671,6 +693,7 @@ private fun NoraApp(
     onRemoveProfiles: (Set<String>) -> Unit,
     onEditProfile: (ServerProfile, ServerProfile) -> Unit,
     onImport: (String) -> Unit,
+    onAddManual: (ServerProfile) -> Unit,
     onRefreshSubscription: (SubscriptionSource) -> Unit,
     onUpdateSubscription: (SubscriptionSource, String) -> Unit,
     onLoadFreeConfigs: () -> Unit,
@@ -682,6 +705,8 @@ private fun NoraApp(
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
     var inputValue by remember { mutableStateOf("") }
+    var showManualCore by remember { mutableStateOf(false) }
+    var manualDraft by remember { mutableStateOf<ServerProfile?>(null) }
     var pingGeneration by rememberSaveable { mutableStateOf(0) }
     var probeJob by remember { mutableStateOf<Job?>(null) }
     val measuring = probeJob != null
@@ -699,6 +724,7 @@ private fun NoraApp(
     val currentSelection by rememberUpdatedState(selectedId)
     val connectProfile by rememberUpdatedState(onConnect)
     val activityEvents = remember { mutableStateListOf<String>() }
+    val probeContext = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     fun pingLocations(targets: List<ServerProfile>, connectBest: Boolean) {
         if (probeJob != null) return
@@ -717,7 +743,7 @@ private fun NoraApp(
         probeJob = scope.launch {
             var message: String? = null
             try {
-                val measured = ProfileProbe.measureAll(targets) { batch ->
+                val measured = ProfileProbe.measureAll(probeContext, targets) { batch ->
                     ProfileProbeState.latencies = ProfileProbeState.latencies + batch
                     ProfileProbeState.pendingIds = ProfileProbeState.pendingIds - batch.keys
                 }
@@ -871,6 +897,14 @@ private fun NoraApp(
         }
     }
 
+    if (showManualCore) {
+        ManualCoreDialog(onChoose = { manualDraft = it; showManualCore = false }, onDismiss = { showManualCore = false })
+    }
+    manualDraft?.let { draft ->
+        ProfileParameterEditor(profile = draft, onSave = { _, profile -> onAddManual(profile) },
+            onDismiss = { manualDraft = null })
+    }
+
     if (showImportDialog) {
         val context = LocalContext.current
         AlertDialog(
@@ -879,7 +913,8 @@ private fun NoraApp(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "لینک، اشتراک HTTPS یا JSON را وارد کن. برای چند اشتراک، هر لینک را در یک خط بگذار.",
+                        profileLabel("لینک، اشتراک HTTPS، JSON یا YAML را وارد کن. هر اشتراک را در یک خط بنویس.",
+                            "Enter a link, an HTTPS subscription, JSON or YAML. Enter each subscription on its own line."),
                         color = NoraMuted,
                         fontSize = 13.sp
                     )
@@ -911,6 +946,10 @@ private fun NoraApp(
                         Spacer(Modifier.width(8.dp))
                         Text("چسباندن از کلیپ‌بورد", color = NoraInk)
                     }
+                    TextButton(onClick = {
+                        showImportDialog = false
+                        showManualCore = true
+                    }) { Text(profileLabel("افزودن دستی", "Add manually")) }
                 }
             },
             confirmButton = {
@@ -1541,6 +1580,8 @@ private fun ServersScreen(
         if (search.isEmpty()) profiles else profiles.filter { it.name.contains(search, ignoreCase = true) }
     }
     var editingProfile by remember { mutableStateOf<ServerProfile?>(null) }
+    var advancedProfile by remember { mutableStateOf<ServerProfile?>(null) }
+    var sharingProfile by remember { mutableStateOf<ServerProfile?>(null) }
     var confirmFailed by remember(serverGroup, query) { mutableStateOf<Set<String>?>(null) }
     val failed = if (measuring) emptySet() else remember(filtered, ProfileProbeState.latencies) {
         ProfileProbeState.failedIds(filtered)
@@ -1731,6 +1772,7 @@ private fun ServersScreen(
                     onClick = { onSelect(profile) },
                     measuring = measuring,
                     onEdit = { editingProfile = profile },
+                    onShare = { sharingProfile = profile },
                     onRemove = { onRemove(setOf(profile.id)) },
                     onPing = { onPing(profile) }
                 )
@@ -1759,7 +1801,19 @@ private fun ServersScreen(
         )
     }
     editingProfile?.let { original ->
-        EditProfileDialog(original, onEdit) { editingProfile = null }
+        ProfileParameterEditor(
+            profile = original,
+            onSave = onEdit,
+            onDelete = { onRemove(setOf(original.id)) },
+            onAdvanced = { advancedProfile = original; editingProfile = null },
+            onDismiss = { editingProfile = null }
+        )
+    }
+    advancedProfile?.let { original ->
+        EditProfileDialog(original, onEdit) { advancedProfile = null }
+    }
+    sharingProfile?.let { profile ->
+        ProfileShareDialog(profile) { sharingProfile = null }
     }
     if (showGroups) {
         SubscriptionPicker(
@@ -1883,13 +1937,13 @@ private fun ProfileRow(
     onClick: () -> Unit,
     measuring: Boolean,
     onEdit: () -> Unit,
+    onShare: () -> Unit,
     onRemove: () -> Unit,
     onPing: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     val protocol = remember(profile.outboundJson) { profileProtocol(profile) ?: "Xray" }
+    val core = remember(profile.outboundJson) { ProfileCore.forOutbound(org.json.JSONObject(profile.outboundJson)) }
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = if (selected) NoraAccentSoft else NoraSurface),
@@ -1908,6 +1962,7 @@ private fun ProfileRow(
                 Text(profile.name, color = NoraInk, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(protocol, color = NoraAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    if (core != ProfileCore.XRAY) Text(core.label, color = NoraMuted, fontSize = 10.sp)
                     if (selected) Text("انتخاب‌شده", color = NoraMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1933,23 +1988,7 @@ private fun ProfileRow(
                     DropdownMenuItem(
                         text = { Text("اشتراک‌گذاری کانفیگ", fontSize = 13.sp) },
                         leadingIcon = { Icon(Icons.Filled.Share, null) },
-                        onClick = {
-                            expanded = false
-                            scope.launch {
-                                try {
-                                    val single = withContext(Dispatchers.Default) { ProfileImporter.singleConfig(profile) }
-                                    val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, single)
-                                    }
-                                    context.startActivity(Intent.createChooser(send, tr("اشتراک‌گذاری کانفیگ")))
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, tr("کانفیگ قابل اشتراک‌گذاری نیست."), Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                        onClick = { expanded = false; onShare() }
                     )
                     DropdownMenuItem(
                         text = { Text("ویرایش کانفیگ", fontSize = 13.sp) },
@@ -2000,7 +2039,7 @@ private fun EditProfileDialog(
                         value = input, onValueChange = { input = it; error = null },
                         enabled = !saving && original.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
-                        label = { Text("لینک یا JSON کانفیگ") }, isError = error != null
+                        label = { Text(profileLabel("لینک، JSON یا YAML کانفیگ", "Profile link, JSON or YAML")) }, isError = error != null
                     )
                 }
                 error?.let { Text(it, color = NoraRed, fontSize = 12.sp) }
@@ -2019,7 +2058,7 @@ private fun EditProfileDialog(
                             val updated = withContext(Dispatchers.Default) {
                                 runCatching { ProfileImporter.edit(profile, name, input, original) }.getOrNull()
                             }
-                            if (updated == null) error = "یک لینک تکی یا JSON معتبر وارد کن."
+                            if (updated == null) error = profileLabel("یک لینک تکی، JSON یا YAML سازگار وارد کن.", "Enter a compatible single link, JSON or YAML profile.")
                             else {
                                 onEdit(profile, updated)
                                 onDismiss()
@@ -2377,6 +2416,24 @@ private fun SettingsScreen(modifier: Modifier) {
                         shape = RoundedCornerShape(12.dp)
                     )
                     Text("Fragment فقط روی پروفایل TLSدار اعمال می‌شود؛ در Reality حالت TLS hello به 1-3 تبدیل می‌شود.", color = NoraMuted, fontSize = 10.sp, lineHeight = 15.sp)
+                }
+            }
+        }
+        item {
+            SettingsGroup(
+                title = profileLabel("مسیر مستقیم کشورها", "Direct country routing"),
+                subtitle = profileLabel(
+                    "دامنه‌ها و IPهای داخلی کشور انتخابی از اتصال مستقیم استفاده می‌کنند. تغییر از اتصال بعدی اعمال می‌شود.",
+                    "Matching domains and IPs use a direct connection. Changes apply on the next connection."
+                )
+            ) {
+                DirectCountry.entries.forEach { country ->
+                    PreferenceSwitchRow(
+                        title = profileLabel(country.fa, country.en),
+                        description = "GeoSite + GeoIP",
+                        checked = country.code in NoraPreferences.directCountries,
+                        onCheckedChange = { NoraPreferences.setDirectCountry(context, country, it) }
+                    )
                 }
             }
         }

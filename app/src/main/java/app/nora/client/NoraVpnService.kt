@@ -23,7 +23,8 @@ class NoraVpnService : VpnService() {
     private val executor = Executors.newSingleThreadExecutor()
     private val statsHandler = Handler(Looper.getMainLooper())
     private var tunnel: ParcelFileDescriptor? = null
-    private var stopping = false
+    @Volatile private var stopping = false
+    @Volatile private var externalCore: CoreSession? = null
     private var sessionStartedAt = 0L
     private var rxBaseline: Long? = null
     private var txBaseline: Long? = null
@@ -31,6 +32,11 @@ class NoraVpnService : VpnService() {
     private val sessionStatsSampler = object : Runnable {
         override fun run() {
             if (sessionStartedAt == 0L) return
+            if (externalCore?.isAlive == false) {
+                stopConnection()
+                NoraState.update(VpnStatus.ERROR, message = serviceText("هستهٔ اتصال متوقف شد.", "The connection core stopped."))
+                return
+            }
             sampleSessionStats()
             statsHandler.postDelayed(this, 1_000L)
         }
@@ -84,74 +90,83 @@ class NoraVpnService : VpnService() {
             serviceText("در حال راه‌اندازی پراکسی محلی", "Starting local proxy")
         } else serviceText("در حال اتصال", "Connecting")))
 
-        try {
-            if (!proxyOnly) {
-                val builder = Builder()
-                    .setSession("نورا")
-                    .setMtu(1500)
-                    .addAddress("10.13.0.1", 30)
-                    .addRoute("0.0.0.0", 0)
-                    .addAddress("fdfe:dcba:9876::1", 126)
-                    .addRoute("::", 0)
-                    .addDnsServer("1.1.1.1")
-
-                if (splitMode == "include" || splitMode == "exclude") {
-                    var applied = 0
-                    for (packageName in splitPackages) {
-                        try {
-                            if (splitMode == "include") builder.addAllowedApplication(packageName)
-                            else builder.addDisallowedApplication(packageName)
-                            applied++
-                        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-                            // Keep the choice in preferences for when the app is installed again.
-                        }
-                    }
-                    if (splitMode == "include" && applied == 0) {
-                        throw IllegalStateException(serviceText("برای تونل فقط برنامه‌های انتخاب‌شده، دست‌کم یک برنامه انتخاب کن.", "Choose at least one installed app for the selected-apps tunnel."))
-                    }
+        executor.execute {
+            try {
+                val outbound = JSONObject(outboundJson)
+                val core = ProfileCore.forOutbound(outbound)
+                val coreOutbound = if (core == ProfileCore.XRAY) outbound else {
+                    CoreProcess.start(this, outbound) { stopping }.also { externalCore = it }.bridgeOutbound
                 }
-
-                tunnel = builder.establish()
-                    ?: throw IllegalStateException(serviceText("اندروید نتوانست تونل VPN را بسازد.", "Android could not create the VPN tunnel."))
-            }
-
-            LibXray.registerDialerController(dialerController)
-            if (!proxyOnly) LibXray.setDNS(dialerController, "1.1.1.1:53")
-            val xrayJson = createXrayConfig(outboundJson, tunnel?.fd, proxyOnly, socksPort)
-
-            executor.execute {
-                try {
-                    val result = invoke("runXray", JSONObject().put("xrayJson", xrayJson))
-                    if (!result.optBoolean("success")) {
-                        throw IllegalStateException(result.optString("error", "هستهٔ Xray اجرا نشد."))
-                    }
-                    NoraState.update(VpnStatus.CONNECTED, profileName)
-                    startSessionStats()
-                    updateNotification(
-                        if (proxyOnly) serviceText("SOCKS5 در 127.0.0.1:", "SOCKS5 on 127.0.0.1:") + socksPort
-                        else serviceText("متصل به ", "Connected to ") + profileName
-                    )
-                } catch (error: Exception) {
-                    finishSessionStats()
-                    NoraState.update(
-                        VpnStatus.ERROR,
-                        message = error.message?.take(180) ?: "اتصال برقرار نشد."
-                    )
-                    closeTunnel()
-                    stopForegroundCompat()
-                    stopSelf()
+                if (stopping) return@execute
+                if (!proxyOnly) {
+                    tunnel = establishTunnel(splitMode, splitPackages, core != ProfileCore.XRAY)
                 }
+                if (stopping) return@execute
+
+                LibXray.registerDialerController(dialerController)
+                if (!proxyOnly) LibXray.setDNS(dialerController, "1.1.1.1:53")
+                val xrayJson = createXrayConfig(coreOutbound.toString(), tunnel?.fd, proxyOnly, socksPort,
+                    dnsThroughTcp = core.isDnsTcp && !proxyOnly)
+                val result = invoke("runXray", JSONObject().put("xrayJson", xrayJson))
+                if (stopping) return@execute
+                if (!result.optBoolean("success")) {
+                    throw IllegalStateException(serviceText("هستهٔ اتصال اجرا نشد.", "The connection engine could not start."))
+                }
+                NoraState.update(VpnStatus.CONNECTED, profileName)
+                startSessionStats()
+                updateNotification(
+                    if (proxyOnly) serviceText("SOCKS5 در 127.0.0.1:", "SOCKS5 on 127.0.0.1:") + socksPort
+                    else serviceText("متصل به ", "Connected to ") + profileName
+                )
+            } catch (error: Exception) {
+                if (stopping) return@execute
+                finishSessionStats()
+                NoraState.update(
+                    VpnStatus.ERROR,
+                    message = error.message?.take(180) ?: serviceText("اتصال برقرار نشد.", "Connection failed.")
+                )
+                closeExternalCore()
+                closeTunnel()
+                stopForegroundCompat()
+                stopSelf()
             }
-        } catch (error: Exception) {
-            finishSessionStats()
-            NoraState.update(VpnStatus.ERROR, message = error.message ?: "اتصال برقرار نشد.")
-            closeTunnel()
-            stopForegroundCompat()
-            stopSelf()
         }
     }
 
-    private fun createXrayConfig(outboundJson: String, tunFd: Int?, proxyOnly: Boolean, socksPort: Int): String {
+    private fun establishTunnel(splitMode: String, splitPackages: List<String>, external: Boolean): ParcelFileDescriptor {
+        val builder = Builder()
+            .setSession("Nora VPN")
+            .setMtu(1500)
+            .addAddress("10.13.0.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .addAddress("fdfe:dcba:9876::1", 126)
+            .addRoute("::", 0)
+            .addDnsServer("1.1.1.1")
+
+        if (external && splitMode != "include") builder.addDisallowedApplication(packageName)
+        if (splitMode == "include" || splitMode == "exclude") {
+            var applied = 0
+            for (app in splitPackages.distinct()) {
+                if (external && app == packageName) continue
+                try {
+                    if (splitMode == "include") builder.addAllowedApplication(app)
+                    else builder.addDisallowedApplication(app)
+                    applied++
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                    // Keep the preference if the app is installed again.
+                }
+            }
+            if (splitMode == "include" && applied == 0) {
+                error(serviceText("دست‌کم یک برنامهٔ نصب‌شده برای تونل انتخاب کن.", "Choose at least one installed app for the tunnel."))
+            }
+        }
+        return builder.establish()
+            ?: error(serviceText("اندروید نتوانست تونل VPN را بسازد.", "Android could not create the VPN tunnel."))
+    }
+
+    private fun createXrayConfig(
+        outboundJson: String, tunFd: Int?, proxyOnly: Boolean, socksPort: Int, dnsThroughTcp: Boolean
+    ): String {
         val outbound = JSONObject(outboundJson)
         applyMuxPreference(outbound)
         if (NoraPreferences.fragmentEnabled) applyFragmentPreference(outbound)
@@ -177,6 +192,17 @@ class NoraVpnService : VpnService() {
                 .put("settings", inboundSettings)
         }
 
+        val countries = NoraPreferences.directCountries
+        val env = JSONObject()
+        if (countries.isNotEmpty()) {
+            env.put("xray.location.asset", CountryRouting.installAssets(this).absolutePath)
+            inbound.put("sniffing", JSONObject()
+                .put("enabled", true)
+                .put("routeOnly", true)
+                .put("destOverride", JSONArray(listOf("http", "tls", "quic"))))
+        }
+        val rules = CountryRouting.xrayRules(countries, inboundTag)
+
         val outbounds = JSONArray()
             .put(outbound)
             .put(
@@ -185,6 +211,18 @@ class NoraVpnService : VpnService() {
                     .put("protocol", "freedom")
                     .put("settings", JSONObject())
             )
+        val dns = JSONObject()
+        if (dnsThroughTcp) {
+            // DNS tunnel cores carry TCP streams. Send the VPN DNS request as HTTPS through SOCKS.
+            outbounds.put(JSONObject().put("tag", "nora-dns-handler").put("protocol", "dns"))
+            rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put(inboundTag))
+                .put("port", "53").put("outboundTag", "nora-dns-handler"))
+            dns.put("tag", "nora-dns-client").put("servers", JSONArray().put("https://1.1.1.1/dns-query"))
+            rules.put(JSONObject().put("type", "field")
+                .put("inboundTag", JSONArray().put("nora-dns-client")).put("outboundTag", outboundTag))
+        } else {
+            dns.put("servers", JSONArray().put("1.1.1.1").put("8.8.8.8"))
+        }
         val routeRule = JSONObject()
             .put("type", "field")
             .put("inboundTag", JSONArray().put(inboundTag))
@@ -194,11 +232,12 @@ class NoraVpnService : VpnService() {
             .put("log", JSONObject().put("loglevel", "warning"))
             .put("inbounds", JSONArray().put(inbound))
             .put("outbounds", outbounds)
-            .put("routing", JSONObject().put("rules", JSONArray().put(routeRule)))
-            .put("dns", JSONObject().put("servers", JSONArray().put("1.1.1.1").put("8.8.8.8")))
+            .put("routing", JSONObject().put("rules", rules.put(routeRule)))
+            .put("dns", dns)
         if (!proxyOnly && tunFd != null) {
-            config.put("env", JSONObject().put("xray.tun.fd", tunFd.toString()))
+            env.put("xray.tun.fd", tunFd.toString())
         }
+        if (env.length() > 0) config.put("env", env)
         return config.toString()
     }
 
@@ -295,6 +334,7 @@ class NoraVpnService : VpnService() {
         executor.execute {
             runCatching { invoke("stopXray") }
             runCatching { LibXray.resetDNS() }
+            closeExternalCore()
             closeTunnel()
             stopForegroundCompat()
             stopSelf()
@@ -374,6 +414,12 @@ class NoraVpnService : VpnService() {
         }
     }
 
+    private fun closeExternalCore() {
+        val core = externalCore
+        externalCore = null
+        runCatching { core?.close() }
+    }
+
     private fun closeTunnel() {
         runCatching { tunnel?.close() }
         tunnel = null
@@ -434,10 +480,14 @@ class NoraVpnService : VpnService() {
         finishSessionStats()
         NoraState.protectSocket = null
         if (!stopping) {
-            runCatching { invoke("stopXray") }
-            runCatching { LibXray.resetDNS() }
+            stopping = true
+            executor.execute {
+                runCatching { invoke("stopXray") }
+                runCatching { LibXray.resetDNS() }
+                closeExternalCore()
+                closeTunnel()
+            }
         }
-        closeTunnel()
         if (NoraState.status.value != VpnStatus.ERROR) {
             NoraState.update(VpnStatus.DISCONNECTED)
         }

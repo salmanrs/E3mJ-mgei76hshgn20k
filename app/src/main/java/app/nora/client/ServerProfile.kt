@@ -21,7 +21,8 @@ data class ServerProfile(
 data class SubscriptionSource(
     val id: String,
     val title: String,
-    val url: String
+    val url: String,
+    val coreId: String = "xray"
 )
 
 object ProfileStore {

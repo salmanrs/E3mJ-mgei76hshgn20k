@@ -1,0 +1,3 @@
+scripts/*.patch text eol=lf whitespace=-blank-at-eol
+scripts/*.sh text eol=lf
+app/src/main/assets/nora-geo-v1/*.dat binary

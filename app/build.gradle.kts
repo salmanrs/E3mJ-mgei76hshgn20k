@@ -23,6 +23,10 @@ android {
         compose = true
     }
 
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
+
     buildTypes {
         getByName("debug") {
             isMinifyEnabled = true
@@ -64,5 +68,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
-    implementation(files("libs/libXray.aar"))
+    implementation("org.yaml:snakeyaml:2.3")
+    implementation("io.grpc:grpc-okhttp:1.69.1")
+    implementation("io.grpc:grpc-stub:1.69.1")
+    implementation("com.google.protobuf:protobuf-javalite:3.25.5")
+    implementation(files("libs/libXray.aar", "libs/hiddify-core.aar"))
 }

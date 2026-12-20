@@ -28,6 +28,13 @@ object ProfileImporter {
         }
 
         val content = normalizeSubscriptionText(downloadedContent)
+        val subscriptionId = subscriptionIdOverride ?: if (isSubscription) {
+            "subscription-" + UUID.nameUUIDFromBytes(source.toByteArray(Charsets.UTF_8)).toString().take(16)
+        } else null
+        ProfileFormats.readNative(content)?.let { profiles ->
+            require(profiles.isNotEmpty()) { "در این ورودی، سرور قابل استفاده‌ای پیدا نشد." }
+            return profiles.map { it.copy(subscriptionId = subscriptionId) }
+        }
         val legacyVmess = mutableListOf<Pair<JSONObject, String>>()
         val shareText = content.lineSequence().mapNotNull { rawLine ->
             val line = rawLine.trim()
@@ -67,9 +74,6 @@ object ProfileImporter {
         require(outbounds.length() > 0) { "در این ورودی، سرور قابل استفاده‌ای پیدا نشد." }
 
         val fallbackName = if (!isSubscription && !source.contains('\n') && !source.startsWith("{")) readLinkName(source) else null
-        val subscriptionId = subscriptionIdOverride ?: if (isSubscription) {
-            "subscription-" + UUID.nameUUIDFromBytes(source.toByteArray(Charsets.UTF_8)).toString().take(16)
-        } else null
         val usedTags = mutableSetOf<String>()
         return buildList {
             for (index in 0 until outbounds.length()) {
@@ -105,8 +109,11 @@ object ProfileImporter {
     }
 
     fun singleConfig(profile: ServerProfile): String {
+        ProfileFormats.nativeDocument(profile)?.let { return it }
         val outbound = JSONObject(profile.outboundJson).put("tag", profile.name)
         val config = JSONObject().put("outbounds", JSONArray().put(outbound)).toString()
+        val settings = outbound.optJSONObject("settings")
+        if (settings?.has("vnext") == true || settings?.has("servers") == true) return config
         val request = JSONObject()
             .put("apiVersion", 3)
             .put("method", "convertXrayJsonToShareLinks")
@@ -115,7 +122,28 @@ object ProfileImporter {
             JSONObject(LibXray.invoke(request.toString())).optJSONObject("data")
                 ?.optString("links")?.trim()
         }.getOrNull()
-        return link?.takeIf { it.isNotBlank() && !it.contains('\n') && it.contains("://") } ?: config
+        if (link.isNullOrBlank() || link.contains('\n') || !link.contains("://")) return config
+        val roundTrip = runCatching { JSONObject(parse(link).single().outboundJson) }.getOrNull() ?: return config
+        roundTrip.remove("tag")
+        outbound.remove("tag")
+        return if (equivalent(outbound, roundTrip)) link else config
+    }
+
+    private fun equivalent(first: Any?, second: Any?): Boolean = when {
+        first is JSONObject && second is JSONObject ->
+            first.length() == second.length() && first.keys().asSequence().all { equivalent(first.opt(it), second.opt(it)) }
+        first is JSONArray && second is JSONArray ->
+            first.length() == second.length() && (0 until first.length()).all { equivalent(first.opt(it), second.opt(it)) }
+        else -> first == second
+    }
+
+    internal fun parseForCore(input: String, subscriptionId: String, coreId: String): List<ServerProfile> {
+        val core = ProfileCore.fromId(coreId) ?: ProfileCore.XRAY
+        val profiles = parse(input, subscriptionId).mapNotNull { ProfileFormats.convert(it, core) }
+        require(profiles.isNotEmpty()) {
+            profileLabel("هیچ کانفیگ سازگار با " + core.label + " پیدا نشد.", "No profiles compatible with " + core.label + " were found.")
+        }
+        return profiles
     }
 
     fun edit(profile: ServerProfile, name: String, input: String, original: String): ServerProfile {
@@ -124,7 +152,10 @@ object ProfileImporter {
         // A rename must not round-trip the outbound through a possibly lossy share URI.
         if (text == original) return profile.copy(name = name.trim())
         require(!text.startsWith("https://", true) && !text.startsWith("http://", true))
-        val updated = parse(text).single()
+        val requested = parse(text).single()
+        val core = ProfileCore.forOutbound(JSONObject(profile.outboundJson))
+        val updated = ProfileFormats.convert(requested, core)
+            ?: throw IllegalArgumentException("Config does not match the selected core.")
         return profile.copy(name = name.trim(), outboundJson = updated.outboundJson)
     }
 

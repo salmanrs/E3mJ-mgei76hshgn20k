@@ -19,7 +19,8 @@ object SubscriptionStore {
                         SubscriptionSource(
                             id = item.getString("id"),
                             title = item.getString("title"),
-                            url = item.getString("url")
+                            url = item.getString("url"),
+                            coreId = item.optString("core", "xray")
                         )
                     )
                 }
@@ -35,6 +36,7 @@ object SubscriptionStore {
                     .put("id", source.id)
                     .put("title", source.title)
                     .put("url", source.url)
+                    .put("core", source.coreId)
             )
         }
         prefs(context).edit().putString(SOURCES_KEY, LocalVault.encrypt(array.toString())).apply()
